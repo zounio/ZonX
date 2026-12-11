@@ -1,0 +1,11 @@
+/target
+**/*.rs.bk
+
+
+*.exe
+*.pdb
+*.zip
+/cache/
+/data/
+/storage/
+game-dir.txt
