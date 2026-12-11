@@ -72,7 +72,7 @@ To produce a comparable run, play the same session length at the same settings a
 
 ## Download
 
-Latest prebuilt Windows x64 package (no game files): [ZonX 1.3.0 RC 5](https://github.com/zounio/ZonX/releases/tag/v1.3.0-rc.5). Extract it and follow Setup from step 2.
+Prebuilt Windows x64 package (no game files): [ZonX 1.3.0 RC 6](https://github.com/zounio/ZonX/releases/tag/v1.3.0-rc.5). Extract it and follow Setup from step 2.
 
 ## Setup
 
