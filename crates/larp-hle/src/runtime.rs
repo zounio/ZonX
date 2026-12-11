@@ -194,6 +194,18 @@ pub fn title() -> Title {
         .unwrap_or_default()
 }
 
+/// Parses `LARP_TIMER_RES_US` (opt-in sub-millisecond Windows timer tick via
+/// `NtSetTimerResolution`, off by default; larp RC 6, ported there from Jaxe).
+/// Values are clamped to 500..=1000 us.
+fn requested_timer_res_100ns() -> Option<u32> {
+    let raw = std::env::var("LARP_TIMER_RES_US").ok()?;
+    let us = raw.trim().parse::<u32>().ok()?;
+    if us == 0 {
+        return None;
+    }
+    Some(us.clamp(500, 1000) * 10)
+}
+
 /// Gives the process the console's millisecond timers. Titles pace
 /// themselves with short waits (the title's audio mixer sleeps
 /// about 4 ms per 5.3 ms block) and cannot tune the timer on the console;
@@ -202,6 +214,7 @@ pub fn title() -> Title {
 /// process opts out. Process-wide, for the whole run.
 pub fn use_console_timers() {
     use windows_sys::Win32::Media::timeBeginPeriod;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
         PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
@@ -211,7 +224,9 @@ pub fn use_console_timers() {
     // process also opts out of the system's throttling of its execution speed, so Windows keeps it at High quality
     // of service whatever its window's state. Without it a window that is only visible is Medium and one covered or
     // minimized Low (EcoQoS). `LARP_QOS=system` (or `0`, `off`): left to the system's own heuristics.
+    // larp RC 6 makes the same execution-speed opt-out unconditionally; the switch is kept here.
     let qos = qos_high(std::env::var("LARP_QOS").ok().as_deref());
+    let desired_100ns = requested_timer_res_100ns();
     let keep = PROCESS_POWER_THROTTLING_STATE {
         Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
         ControlMask: PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
@@ -227,6 +242,23 @@ pub fn use_console_timers() {
             size_of_val(&keep) as u32,
         ) != 0;
         timeBeginPeriod(1);
+        if let Some(desired) = desired_100ns {
+            type NtSetTimerResolutionFn = unsafe extern "system" fn(u32, u8, *mut u32) -> i32;
+            let ntdll = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
+            if !ntdll.is_null()
+                && let Some(proc) = GetProcAddress(ntdll, c"NtSetTimerResolution".as_ptr().cast())
+            {
+                let set_res: NtSetTimerResolutionFn = std::mem::transmute(proc);
+                let mut current = 0u32;
+                let status = set_res(desired, 1, &mut current);
+                tracing::info!(
+                    requested_us = desired / 10,
+                    actual_us = current / 10,
+                    status = format_args!("{status:#x}"),
+                    "timers: NtSetTimerResolution requested (LARP_TIMER_RES_US)"
+                );
+            }
+        }
         set
     };
     tracing::info!(

@@ -19,6 +19,7 @@ mod submitzones;
 pub mod framewaits;
 #[cfg(feature = "aftermath")]
 mod aftermath;
+mod ags;
 mod allocators;
 mod askwhy;
 mod texheap;
@@ -59,6 +60,7 @@ pub mod dlss;
 pub mod dlssfg;
 /// The programs of the title's depth of field, listed; nothing acts on them yet.
 pub mod dof;
+mod nodof;
 mod mip_bias;
 pub mod mfg;
 pub mod slfg;

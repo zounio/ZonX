@@ -133,9 +133,11 @@ $env:LARP_WORLD_MENU = '1'          # #2109 F10 World page (weather, time, vehic
 $env:LARP_MIP_BIAS = '-1.585'    # 2026-12-10: Quality (upscaler_scale 0.667), FSR 4 docs "Mipmap biasing": log2(render/display) - 1.0 = -1.58 at Quality; was -0.415 for 0.75. Not used with -Ports (cleared below: that build passes the game's own -1.585 through). Old note: log2(1920/2560), FSR at 1920x1088 -> 2560x1440. auto-soft stayed +0: the title makes its samplers before the upscaler exists. Change with the render size; was 'auto-soft'  # #2018 AMD FSR formula log2(render/display): -0.585 at quality. NOT '1' (that is +1.0, blurrier)
 $env:LARP_MEM_LOG = '1'             # #2073 10s VRAM breakdown + DXGI budget overrun logging (on: tracking the dressing-room slowdown; runtime-only, no re-warm)
 $env:LARP_CLASSIFY_UINT = '0'       # TEST (character trails, upstream #2908): shadow/raster tile classifiers as before v1.2.0. Trails gone = classifiers are the cause. Remove this line to go back (changes 3 shaders: re-prewarm)
-# v1.2.4 opt-in ports (off until tested on more cards; each is one switch):
-$env:LARP_MESH_EXACT = '1'           # exact mesh shader vertex/primitive counts (shader-cache change; jaxe: got past AMD device losses in mesh draws)
-$env:LARP_F16_NATIVE = '1'          # shorter bit-exact f32->f16 narrowing (shader-cache change)
+# v1.2.4 / v1.3.0 opt-in ports:
+# $env:LARP_MESH_EXACT = '1'         # commented out for RDNA 4 (jaxe: caused under-bridge shadow flicker on RX 9070 XT; mainly needed for RX 6000 / gun-shop crashes)
+$env:LARP_F16_NATIVE = 'hw-rne'      # native SM 6.2 fptrunc + exact RNE fixup (jaxe port; shader-cache change; can also A/B 'hw')
+$env:LARP_DOF = 'off'                # zero-cost Depth of Field removal (jaxe port; only 23 shaders retranslate)
+$env:LARP_TIMER_RES_US = '500'       # 0.5 ms Windows timer tick via NtSetTimerResolution (jaxe port)
 # The card decides two switches below: RX 6000 (RDNA 2) is not yet confirmed with LARP_KILLS_GO_ON,
 # and LARP_CASTABLE_FORMATS is for RDNA 4 (RX 9000) only.
 $gpuNames = try { (Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object Name) -join '; ' } catch { '' }
@@ -165,23 +167,22 @@ $env:LARP_AUDIO_OFFLOAD = '1'      # MiniXS: Opus decode (APU) and convolution r
 $env:LARP_RDNA_FLOAT = '0xf'       # 2026-12-10 bench: +1%, no visible change. Translator: default 0xd (exact RDNA max/min/med3/fract); 0xf adds legacy multiply (can give -0 for +0). Shader-cache change: comment out to go back
 $env:LARP_ASYNC_COMPUTE = '0'       # 2026-12-10 bench: async compute off, +7-9% fps on RX 9070 XT (the only clear win of the switch sweep)
 $env:LARP_SHARPENING = '0.4'        # 2026-12-10 bench: FSR's own sharpening (was off), +5-7% measured detail, no fps cost. Locks F10's sharpening row; 0..1
-# AMD FSR Ray Regeneration on the reflections (RX 9000, bin\fsr\amd_fidelityfx_denoiser_dx12.dll), in place
-# of the game's spatial filter. Test build: SPLIT=1 keeps the game's own result on the left half of the screen.
-if ($rdna4) {
-    $env:LARP_FSR_RR = '1'          # AMD FSR Ray Regeneration (whole screen); comment out to disable
-    # $env:LARP_FSR_RR_SPLIT = '1'  # A/B split: left half = game's own reflections, right half = AMD RR
-    # $env:LARP_FSR_RR_VIEW = 'noisy'   # the raw input instead (to check what goes in); 'weight' = the blend mask
-    # Standard AMD RR defaults (stability bias 1.0, radiance clip std k 50, upsharp 0).
-    # $env:LARP_FSR_RR_SHARP = '1'
-    # $env:LARP_FSR_RR_ROUGH_SCALE = '0.5'
-    # $env:LARP_FSR_RR_STABILITY = '0.5'
-    # $env:LARP_FSR_RR_CLIP_K = '20'
-    # $env:LARP_FSR_RR_UPSHARP = '0.15'
-    # $env:LARP_FSR_RR_SUBPIXEL = '0'        # 1 (default): guide inputs at the full-size pixel each ray was traced from (the game's ray word); 0 = 2x2 top left
-    # $env:LARP_FSR_RR_UPSCALE = 'bilinear'  # the half-size result to full size: 'cubic' (default, edge-aware Catmull-Rom) or 'bilinear'
-    $env:LARP_FSR_RR_BYPASS_TR = '1'         # 1 (default): fused LDS upsample + bypass past the game's reflection temporal pass; 0 = game's pass as before
-    if ($RrStability) { $env:LARP_FSR_RR_STABILITY = $RrStability }   # -RrStability 0 (series-x-rr-stability0.cmd): this run only
-}
+# AMD FSR Ray Regeneration on the reflections (RX 9000 / RDNA 4, bin\fsr\amd_fidelityfx_denoiser_dx12.dll),
+# in place of the game's spatial filter. 'auto' detects RDNA 4 natively via AGS (with adapter-name fallback).
+# Test build: SPLIT=1 keeps the game's own result on the left half of the screen.
+$env:LARP_FSR_RR = 'auto'           # AMD FSR Ray Regeneration on RDNA 4; comment out or set '0' to disable
+# $env:LARP_FSR_RR_SPLIT = '1'      # A/B split: left half = game's own reflections, right half = AMD RR
+# $env:LARP_FSR_RR_VIEW = 'noisy'   # the raw input instead (to check what goes in); 'weight' = the blend mask
+# Standard AMD RR defaults (stability bias 1.0, radiance clip std k 50, upsharp 0).
+# $env:LARP_FSR_RR_SHARP = '1'
+# $env:LARP_FSR_RR_ROUGH_SCALE = '0.5'
+# $env:LARP_FSR_RR_STABILITY = '0.5'
+# $env:LARP_FSR_RR_CLIP_K = '20'
+# $env:LARP_FSR_RR_UPSHARP = '0.15'
+# $env:LARP_FSR_RR_SUBPIXEL = '0'        # 1 (default): guide inputs at the full-size pixel each ray was traced from (the game's ray word); 0 = 2x2 top left
+# $env:LARP_FSR_RR_UPSCALE = 'bilinear'  # the half-size result to full size: 'cubic' (default, edge-aware Catmull-Rom) or 'bilinear'
+$env:LARP_FSR_RR_BYPASS_TR = '1'         # 1 (default): fused LDS upsample + bypass past the game's reflection temporal pass; 0 = game's pass as before
+if ($RrStability) { $env:LARP_FSR_RR_STABILITY = $RrStability }   # -RrStability 0 (series-x-rr-stability0.cmd): this run only
 if ($Ports) {
     # The ports build passes the game's own upscaler texture bias through (frontier 6d88d32), about -1.58 at
     # FSR's 2/3 scale: the hand-set bias above would add to it (shimmer), so it is cleared here.
@@ -222,7 +223,7 @@ if ($Ports) {
     $env:LARP_WEATHER_VERIFIED = '1'      # 2026-12-10 on: upstream 1.3.1's verified weather fix, the newest (expired holds, weather locks scripts leave, the story chapter's season; also F10 > Weather fix). Not with LARP_WEATHER_FIX or LARP_WEATHER=chapters
 }
 # Experimental (each one alone can be commented out if something looks wrong):
-if ($rdna4) { $env:LARP_CASTABLE_FORMATS = '1' }  # RDNA 4 DCC: written sRGB textures typed + castable instead of typeless (falls back if the driver refuses)
+$env:LARP_CASTABLE_FORMATS = 'auto' # RDNA 4 DCC (native AGS detection): written sRGB textures typed + castable instead of typeless (falls back if the driver refuses)
 $env:LARP_DESCRIPTOR_STRIPES = '1'  # up to 1,024 hashed descriptor-slot locks instead of 64 (8 recording threads)
 $env:LARP_MEMORY_ORPHANS = '1'      # free host copies of buffers the game freed after 8 idle frames (less card memory held)
 # $env:LARP_WEATHER_FIX = '1'        # dynamic weather and season fixes

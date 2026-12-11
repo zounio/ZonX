@@ -4,7 +4,7 @@ ZonX runs an Xbox Series (GDK, x64) title natively on Windows. The game's own x6
 
 **This repository contains no game files, code or assets.** It is not affiliated with or endorsed by the game's developer or publisher.
 
-Current build: **ZonX 1.3.0 RC 5**. Built and tested on Windows 11 with an AMD RX 9070 and a Ryzen 5 5600X.
+Current build: **ZonX 1.3.0 RC 6** (larp v1.3.0 RC 6 merged in). RC 6 is built and unit-tested but not yet tested in game. RC 5 was built and tested on Windows 11 with an AMD RX 9070 and a Ryzen 5 5600X.
 
 ## What it can do
 
@@ -15,11 +15,12 @@ Current build: **ZonX 1.3.0 RC 5**. Built and tested on Windows 11 with an AMD R
 - Frame generation: FSR 2x, and MVFG up to 6x where available.
 - XeSS 2.0.2, and DLSS where an NGX runtime is present.
 - Raster, ray-tracing and indirect-draw paths, plus VRAM budgeting for the card.
+- AMD GPU Services (AGS) device creation and GPU detection, HDR10 mastering metadata.
 - Motion vectors that follow the camera through fast turns.
 - Optional depth-of-field and dark-screen-edge removal.
 
 **System layer**
-- Memory-mapped title image, NT/Xbox kernel API emulation, threads, timers and synchronisation.
+- Memory-mapped title image, NT/Xbox kernel API emulation, threads, timers (optional 0.5 ms tick) and synchronisation.
 - DirectStorage-style asset streaming, with a choice of inflate backends.
 - Audio, networking stubs, and a save and storage layer kept per title.
 - A fix for the in-game weather getting stuck.
@@ -71,7 +72,7 @@ To produce a comparable run, play the same session length at the same settings a
 
 ## Download
 
-Prebuilt Windows x64 package (no game files): [ZonX 1.3.0 RC 5](https://github.com/zounio/ZonX/releases/tag/v1.3.0-rc.5). Extract it and follow Setup from step 2.
+Latest prebuilt Windows x64 package (no game files): [ZonX 1.3.0 RC 5](https://github.com/zounio/ZonX/releases/tag/v1.3.0-rc.5). Extract it and follow Setup from step 2.
 
 ## Setup
 
