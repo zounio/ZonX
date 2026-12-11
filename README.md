@@ -1,4 +1,4 @@
-# ZonX
+﻿# ZonX
 
 ZonX runs an Xbox Series (GDK, x64) title natively on Windows. The game's own x64 code executes directly on the host CPU. ZonX supplies the console's system APIs and translates its D3D12.X graphics to standard D3D12, all in Rust. You provide your own copy of the game.
 
@@ -45,7 +45,7 @@ The most recent play session is checked in as [docs/perf/play-2026-12-11.log](do
 | CPU / GPU | Ryzen 5 5600X (6C/12T) / Radeon RX 9070 (16 GB) |
 | RAM | 32 GB |
 | OS | Windows 11 (build 26300) |
-| Output | 1920×1080, borderless |
+| Output | 1920Ã—1080, borderless |
 | Upscaler | FSR 4, ultra quality |
 | Frame generation | FSR 2x |
 | Console profile | Xbox Series X |
@@ -69,11 +69,15 @@ Each sample covers one second. Read the log to see per-frame stalls, shader and 
 
 To produce a comparable run, play the same session length at the same settings and compare your `logs\play.log` against the reference above.
 
+## Download
+
+Prebuilt Windows x64 package (no game files): [ZonX 1.3.0 RC 5](https://github.com/zounio/ZonX/releases/tag/v1.3.0-rc.5). Extract it and follow Setup from step 2.
+
 ## Setup
 
 1. Build with `cargo build --release -p larp` (Rust toolchain pinned in `rust-toolchain.toml`, Windows SDK and a shader compiler on the path), or use a packaged build.
 2. Run `configure.cmd` once and point it at the folder that contains `game_scarlett_master.exe`.
-3. Launch with `series-x.cmd` (16 GB+ VRAM) or `series-s.cmd` (6–12 GB VRAM).
+3. Launch with `series-x.cmd` (16 GB+ VRAM) or `series-s.cmd` (6â€“12 GB VRAM).
 4. Wait for the shader-compile counter to reach 100% on first launch. Later launches are fast.
 
 Details: [docs/setup-and-quickstart.md](docs/setup-and-quickstart.md), [docs/controls-and-input.md](docs/controls-and-input.md), [docs/troubleshooting-and-crashes.md](docs/troubleshooting-and-crashes.md), [docs/faq.md](docs/faq.md).
