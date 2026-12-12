@@ -633,11 +633,6 @@ mod sampler {
         MODES.iter().find(|m| (m.0 - part).abs() <= near).map(|m| m.1)
     }
 
-    /// The build the panel is drawn by ([`crate::host::build_name`]).
-    fn build() -> &'static str {
-        crate::host::build_name()
-    }
-
     /// A frame time as the rate it makes and itself, in the columns every
     /// such row shares: "<rate> fps  <time> ms", the time with a decimal
     /// under 100 ms.
@@ -799,7 +794,7 @@ mod sampler {
                 if let Some(t) = uptime() {
                     rows.push(line(larp_core::i18n::text("perf.session"), t, Tone::Value));
                 }
-                rows.push(line(larp_core::i18n::text("perf.version"), build(), Tone::Dim));
+                rows.push(line(larp_core::i18n::text("perf.version"), "ZonX 1.0.3", Tone::Dim));
             }
             rows.push(Row { band: Band::Head, spans: head });
             // The frames' times, a bar each, the top of the graph the
