@@ -48,7 +48,7 @@ const RECORD: usize = 32;
 
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging and this switch itself.
-const RUNTIME_ONLY: [&str; 18] = [
+const RUNTIME_ONLY: [&str; 20] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -69,6 +69,9 @@ const RUNTIME_ONLY: [&str; 18] = [
     // Memory logging and WDDM residency priorities: no pipeline follows from them.
     "LARP_MEM_LOG",
     "LARP_RESIDENCY_PRIORITY",
+    // Title-side spawn density (`larp_hle::population`): no pipeline follows from it.
+    "LARP_CROWD_DENSITY",
+    "LARP_TRAFFIC_DENSITY",
 ];
 /// Nor do those with these prefixes.
 /// (`LARP_FSR_RR*`: the reflection denoiser runs after the title's passes and changes no pipeline.)

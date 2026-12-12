@@ -93,6 +93,12 @@ pub enum Target {
     /// The title's stuck weather put right (`larp_hle::weather`): 0 off,
     /// 1 on.
     WeatherFix,
+    /// Ambient pedestrian and scenario crowd density, a multiplier on the
+    /// title's density getters (`larp_hle::population`): 0 to 1.5.
+    CrowdDensity,
+    /// Road and parked vehicle density, a multiplier on the title's density
+    /// getters (`larp_hle::population`): 0 to 1.5.
+    TrafficDensity,
     /// Display language for the layer's menu, overlay and advisor
     /// (`larp_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
@@ -165,7 +171,7 @@ impl Target {
             Target::HdrPaperWhite => Some("150 nits"),
             Target::HdrPeakNits => Some("the display's own"),
             Target::HudPlacement => Some("centered"),
-            Target::HudScale => Some("100%"),
+            Target::HudScale | Target::CrowdDensity | Target::TrafficDensity => Some("100%"),
             Target::Reflex => Some("on"),
             Target::AntiLag2 => Some("off"),
             Target::FrameGeneration => Some("off"),
@@ -228,6 +234,8 @@ impl Target {
             | Target::DarkEdges
             | Target::Fov(_)
             | Target::WeatherFix
+            | Target::CrowdDensity
+            | Target::TrafficDensity
             | Target::Language => false,
         }
     }
@@ -321,6 +329,21 @@ pub struct Setting {
     /// the file.
     pub env: Option<&'static str>,
 }
+
+/// The crowd and traffic density choices (VODKA's).
+const DENSITY_SCALE: &[Choice] = &[
+    c("0%", 0.0),
+    c("10%", 0.10),
+    c("25%", 0.25),
+    c("40%", 0.40),
+    c("50%", 0.50),
+    c("65%", 0.65),
+    c("75%", 0.75),
+    c("85%", 0.85),
+    c("100%", 1.0),
+    c("125%", 1.25),
+    c("150%", 1.50),
+];
 
 const fn c(text: &'static str, value: f64) -> Choice {
     Choice { text, value }
@@ -574,6 +597,26 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("50%", 0.5), c("75%", 0.75), c("100%", 1.0), c("125%", 1.25), c("150%", 1.5)],
         when: When::Now,
         env: Some("LARP_HUD_SCALE"),
+    },
+    Setting {
+        key: "crowd_density",
+        page: Page::Picture,
+        label: "Crowd density",
+        about: "Scales ambient pedestrian and scenario spawn density live (0% to 150%). Lower cuts CPU AI and draw load. Title 1.0.2.1 only.",
+        target: Target::CrowdDensity,
+        choices: DENSITY_SCALE,
+        when: When::Now,
+        env: Some("LARP_CROWD_DENSITY"),
+    },
+    Setting {
+        key: "traffic_density",
+        page: Page::Picture,
+        label: "Traffic density",
+        about: "Scales road and parked vehicle spawn density live (0% to 150%). Lower cuts CPU simulation and draw load. Title 1.0.2.1 only.",
+        target: Target::TrafficDensity,
+        choices: DENSITY_SCALE,
+        when: When::Now,
+        env: Some("LARP_TRAFFIC_DENSITY"),
     },
     Setting {
         key: "exposure",

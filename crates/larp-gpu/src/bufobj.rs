@@ -934,6 +934,21 @@ pub(crate) fn lock_closing(object: &Object) -> bool {
     seen
 }
 
+/// Closes a write lock that was opened on `object` before it left the
+/// class: `true` if an open lock was counted down, `false` if none was open
+/// (the unlock belongs to a lock opened after the object left)
+/// (larpcity #5591).
+pub(crate) fn lock_closing_left(object: &Object) -> bool {
+    let seen = object
+        .open
+        .fetch_update(std::sync::atomic::Ordering::Release, Relaxed, |n| n.checked_sub(1))
+        .is_ok();
+    if seen {
+        object.events.fetch_add(1, Relaxed);
+    }
+    seen
+}
+
 /// What a close of a write lock did with the object's bytes.
 #[derive(Clone, Copy)]
 pub(crate) enum Closed {

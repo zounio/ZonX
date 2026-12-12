@@ -11678,6 +11678,12 @@ impl Host {
         crate::submitzones::to(crate::submitzones::Place::CardBefore);
         let back = declared_writes(runs);
         let card = self.card_before(runs, &back, flown);
+        // `card.check` goes in an ExecuteCommandLists call of its own: a
+        // buffer promoted to COPY_DEST by an earlier list of the call decays
+        // back to COMMON only at the call's end, so read as a root SRV in the
+        // same call it is still COPY_DEST (debug layer #538; CNF-KittyGasm
+        // 2.1.0 ties it to AMD 0x887A0006 hangs). Its index in `lists`.
+        let check_at = card.as_ref().and_then(|c| c.check.as_ref()).map(|_| lists.len());
         if let Some(check) = card.as_ref().and_then(|c| c.check.clone()) {
             lists.push(Some(check));
         }
@@ -11743,6 +11749,13 @@ impl Host {
                     self.behind_fetch();
                     order
                 });
+                // The compare list in a call of its own (`check_at`).
+                if let Some(at) = check_at
+                    && at > 0
+                    && ends.last().copied() != Some(at)
+                {
+                    ends.push(at);
+                }
                 // A group that would end with the submission's last list
                 // is the submission itself.
                 ends.retain(|&end| end < lists.len());
@@ -11813,16 +11826,34 @@ impl Host {
         // Diagnostics: each list on its own, timed (`LARP_GPU_TIMING`).
         #[cfg(feature = "diagnostics")]
         let groups: Vec<&[Option<ID3D12CommandList>]> = if timing_on() {
-            firsts
+            let end = check_at.filter(|&at| at > 0).unwrap_or(lists.len());
+            let mut g: Vec<&[Option<ID3D12CommandList>]> = firsts
                 .iter()
-                .zip(firsts.iter().skip(1).chain([&lists.len()]))
+                .zip(firsts.iter().skip(1).chain([&end]))
                 .map(|(&a, &b)| &lists[a..b])
-                .collect()
+                .collect();
+            if end < lists.len() {
+                g.push(&lists[end..]);
+            }
+            g
+        } else if let Some(at) = check_at
+            && at > 0
+        {
+            vec![&lists[..at], &lists[at..]]
         } else {
             vec![&lists[..]]
         };
+        // The compare list in an ExecuteCommandLists call of its own (`check_at`).
         #[cfg(not(feature = "diagnostics"))]
-        let groups = [&lists[..]];
+        let (groups_buf, groups_len): ([&[Option<ID3D12CommandList>]; 2], usize) = if let Some(at) = check_at
+            && at > 0
+        {
+            ([&lists[..at], &lists[at..]], 2)
+        } else {
+            ([&lists[..], &[]], 1)
+        };
+        #[cfg(not(feature = "diagnostics"))]
+        let groups = &groups_buf[..groups_len];
         crate::submitzones::to(crate::submitzones::Place::Sync);
         submitting(2, runs.len());
         crate::vmcalls::set(crate::vmcalls::Phase::Card);
@@ -11849,7 +11880,7 @@ impl Host {
                         // and nothing said which lists were on the card.
                         #[cfg(feature = "diagnostics")]
                         if WaitForSingleObject(self.event, 5000) == windows::Win32::Foundation::WAIT_TIMEOUT {
-                            let held = if timing_on() { &runs[i..=i] } else { &runs[..] };
+                            let held = if timing_on() && i < runs.len() { &runs[i..=i] } else { &runs[..] };
                             tracing::warn!(lists = held.len(), submission = this_submission, "host submission: not finished after 5 s; its lists follow");
                             for (n, run) in held.iter().enumerate() {
                                 let pipelines = run.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -11884,11 +11915,12 @@ impl Host {
                     Err(e) => fail(format_args!("a synchronous submission could not be sent and waited for ({e})")),
                 }
             }
-            // With timing on each group is one of `runs` (and the compare
-            // of copies in the card's memory, with the last): every
-            // command's time on the card goes to the sums by pipeline.
+            // With timing on each group is one of `runs`, and the compare
+            // of copies in the card's memory a group of its own after them
+            // (`check_at`, not timed): every command's time on the card goes
+            // to the sums by pipeline.
             #[cfg(feature = "diagnostics")]
-            if timing_on() {
+            if timing_on() && i < runs.len() {
                 // SAFETY: a plain query.
                 let frequency = unsafe { self.queues[crate::queues::GRAPHICS].GetTimestampFrequency() }.unwrap_or(1);
                 let mut timed = 0.0;
@@ -14922,8 +14954,9 @@ pub(crate) fn on_wine() -> bool {
 }
 
 /// Copies host memory into title memory after a submission (what shaders
-/// wrote), leaving pages that are not mapped alone.
-pub(crate) fn write_mapped(dst: *mut u8, src: *const u8, len: usize) {
+/// wrote), leaving pages that are not mapped alone. Whether every byte was
+/// written: if not, a 4 KiB piece or more was not (others may have been).
+pub(crate) fn write_mapped(dst: *mut u8, src: *const u8, len: usize) -> bool {
     use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     // Under Wine, writes into our own process (`NtWriteVirtualMemory`,
@@ -14957,17 +14990,20 @@ pub(crate) fn write_mapped(dst: *mut u8, src: *const u8, len: usize) {
     // (timed with `crate::vmcalls` in diagnostics builds)
     let write = |at: usize, n: usize| crate::vmcalls::timed(|| write(at, n), |_| crate::vmcalls::Vm::Write);
     if len == 0 || write(dst as usize, len) {
-        return;
+        return true;
     }
+    let mut all = true;
     for_pieces(dst as usize, len, 64 << 10, |at, n| {
         if !write(at, n) {
             for_pieces(at, n, 4 << 10, |at, n| {
                 if !write(at, n) {
+                    all = false;
                     crate::shadow::race(7, || format!("our write into title memory at {at:#x}+{n:#x} failed"));
                 }
             });
         }
     });
+    all
 }
 
 /// Calls `f` with the pieces of `[start, start + len)` cut at multiples of

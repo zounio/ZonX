@@ -1426,6 +1426,9 @@ pub struct Hooks {
     /// breaking up). Made nops, so fast turns keep their whole motion (`apps/larp` `hooks.rs` `turn_limit`).
     /// Ported from CNF-KittyGasm 567679a (re-implemented there from larpcity/larp #3362).
     pub turn_limit: Option<Load>,
+    /// The title's crowd and traffic density getters, scaled on return
+    /// (`larp_hle::population`). Ported from VODKA 0.6.2 (larpcity #2563).
+    pub population: Option<Population>,
     pub world: Option<WorldNatives>,
     /// Offsets in the image of `mov r8d, 10h` (`41 B8 10 00 00 00`), the
     /// alignment each function that uploads a constant buffer passes to
@@ -2300,6 +2303,39 @@ const HOOKS: &[Hooks] = &[Hooks {
     }),
     // ja rel32 (0F 87 26 03 00 00) to the clamped-turn path; checked in the 1.0.2.1 image.
     turn_limit: Some(Load { rva: 0x87_52D4, old: &[0x0F, 0x87, 0x26, 0x03, 0, 0], new: &[0x90; 6] }),
+    // VODKA 0.6.2's table; entry bytes checked in the 1.0.2.1 image (2026-12-12).
+    population: Some(Population {
+        // sub rsp, 48h; vmovaps [rsp+30h], xmm7 (no arguments; reads globals).
+        ped_desired_scale: Function {
+            rva: 0x4_0580,
+            entry: &[0x48, 0x83, 0xEC, 0x48, 0xC5, 0xF8, 0x29, 0x7C, 0x24, 0x30],
+            rip_relative: &[],
+        },
+        // vmovss xmm0, [rip+disp32] (leaf returning the density multiplier in xmm0).
+        ped_density: Function {
+            rva: 0x4ED_4F00,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x78, 0x09, 0xF0, 0x01],
+            rip_relative: &[4],
+        },
+        // vmovss xmm0, [rip+disp32] (leaf: scenario density multiplier).
+        ped_scenario_density: Function {
+            rva: 0xE_9F40,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x3C, 0xB9, 0xCE, 0x06],
+            rip_relative: &[4],
+        },
+        // vmovss xmm0, [rip+disp32] (leaf: road vehicle density multiplier).
+        vehicle_density: Function {
+            rva: 0x513_F300,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x0C, 0x8A, 0x36, 0x05],
+            rip_relative: &[4],
+        },
+        // vmovss xmm0, [rip+disp32] (leaf: parked vehicle density multiplier).
+        vehicle_parked_density: Function {
+            rva: 0x4F5_66A0,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x78, 0x16, 0x55, 0x05],
+            rip_relative: &[4],
+        },
+    }),
     world: Some(WorldNatives {
         set_weather_type: Native { rva: 0x3E9_20D0, hash: 0x01F6_A4A5_A6E8_B0E5 },
         clear_override_weather: Native { rva: 0x3E8_30B0, hash: 0x9001_C33C_7F5C_670E },
@@ -2481,6 +2517,22 @@ pub struct FirstPerson {
     pub fov_mult_at: usize,
     /// Byte offset of the horizontal zoom look scale `f32` (`~1.0` when unzoomed).
     pub zoom_x_at: usize,
+}
+
+/// Population density getter functions in the title executable (`larp_hle::population`),
+/// scaled on return to adjust ambient pedestrian crowds and road/parked traffic live.
+#[derive(Debug, Clone, Copy)]
+pub struct Population {
+    /// `CPedPopulation` desired active ped count fraction (`0..=1.0` returned in `xmm0`).
+    pub ped_desired_scale: Function,
+    /// `CPedPopulation` ambient/zone ped density multiplier (leaf returning `f32` in `xmm0`).
+    pub ped_density: Function,
+    /// `CPedPopulation` scenario cluster ped density multiplier (leaf returning `f32` in `xmm0`).
+    pub ped_scenario_density: Function,
+    /// `CVehiclePopulation` road vehicle density multiplier (leaf returning `f32` in `xmm0`).
+    pub vehicle_density: Function,
+    /// `CVehiclePopulation` parked/ambient vehicle density multiplier (leaf returning `f32` in `xmm0`).
+    pub vehicle_parked_density: Function,
 }
 
 /// The hooks of the build with this BLAKE3 hash, if we have any for it.

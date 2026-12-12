@@ -38,6 +38,7 @@ pub mod recguard;
 pub mod stallfeed;
 mod host;
 pub mod mousehook;
+pub mod population;
 pub mod screenfx;
 pub mod modules;
 pub mod inputnames;
