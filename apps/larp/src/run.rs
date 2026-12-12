@@ -248,6 +248,8 @@ pub fn run(
     crate::hooks::streamed_final(&hash, image.base());
     crate::hooks::render_phases(&hash, image.base());
     crate::hooks::render_phases_create(&hash, image.base());
+    // After `subrender_order::check` (above), whose code check covers one of its sites.
+    crate::hooks::phase_queue_room(&hash, image.base());
     crate::hooks::reflex(&hash, image.base());
     crate::hooks::global_tables(&hash, image.base());
     crate::hooks::descriptor_tables(&hash, image.base());

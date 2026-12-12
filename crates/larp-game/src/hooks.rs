@@ -1429,6 +1429,10 @@ pub struct Hooks {
     /// The title's crowd and traffic density getters, scaled on return
     /// (`larp_hle::population`). Ported from VODKA 0.6.2 (larpcity #2563).
     pub population: Option<Population>,
+    /// Where the title pushes onto its ring of parallel render-phase jobs
+    /// and drops the entry when the ring is full (`apps/larp` `hooks.rs`
+    /// `phase_queue_room`). Ported from Edynu/larp-amd-rdna 0320538.
+    pub phase_queue: Option<PhaseQueue>,
     pub world: Option<WorldNatives>,
     /// Offsets in the image of `mov r8d, 10h` (`41 B8 10 00 00 00`), the
     /// alignment each function that uploads a constant buffer passes to
@@ -2336,6 +2340,34 @@ const HOOKS: &[Hooks] = &[Hooks {
             rip_relative: &[4],
         },
     }),
+    // Edynu/larp-amd-rdna 0320538's sites; the 17 bytes of each, the lock call before them and the
+    // unlock-and-skip at their `jz` targets checked in the 1.0.2.1 image (2026-12-12). The ring is
+    // `subrender_order.rs`'s (0x9C3_BA30, lock 0x9C3_BE30).
+    phase_queue: Some(PhaseQueue {
+        lock_fn: 0x4E9_B640,
+        unlock_fn: 0x4E9_B630,
+        queued: 0x9C3_BE50,
+        full_checks: &[
+            // `frame_run_render_phases` (0x43C_38A0), a barrier's nulls (one a recording thread).
+            QueueFullCheck {
+                rva: 0x43C_3B46,
+                old: &[0x8B, 0x05, 0x04, 0x83, 0x87, 0x05, 0x3D, 0x80, 0x00, 0x00, 0x00, 0x0F, 0x84, 0xAE, 0x00, 0x00, 0x00],
+                lock_in_rdi: false,
+            },
+            // `frame_run_render_phases`, a parallel phase's job.
+            QueueFullCheck {
+                rva: 0x43C_3C7C,
+                old: &[0x8B, 0x05, 0xCE, 0x81, 0x87, 0x05, 0x3D, 0x80, 0x00, 0x00, 0x00, 0x0F, 0x84, 0xA5, 0x03, 0x00, 0x00],
+                lock_in_rdi: false,
+            },
+            // The recording threads' shutdown (0x43C_30F0), a null a thread.
+            QueueFullCheck {
+                rva: 0x43C_3155,
+                old: &[0x8B, 0x05, 0xF5, 0x8C, 0x87, 0x05, 0x3D, 0x80, 0x00, 0x00, 0x00, 0x0F, 0x84, 0xE3, 0x00, 0x00, 0x00],
+                lock_in_rdi: true,
+            },
+        ],
+    }),
     world: Some(WorldNatives {
         set_weather_type: Native { rva: 0x3E9_20D0, hash: 0x01F6_A4A5_A6E8_B0E5 },
         clear_override_weather: Native { rva: 0x3E8_30B0, hash: 0x9001_C33C_7F5C_670E },
@@ -2535,6 +2567,35 @@ pub struct Population {
     pub vehicle_parked_density: Function,
 }
 
+/// The title's ring of 128 parallel render-phase jobs, where it checks for a
+/// full ring before a push. Under the ring's lock it does `mov eax,
+/// [queued]`, `cmp eax, 80h`, `jz <full>`; the full path lets the lock go and
+/// goes on without the entry. A job dropped so is waited for for ever by the
+/// render thread; a dropped null leaves a recording thread that never ends
+/// its turn.
+#[derive(Debug, Clone, Copy)]
+pub struct PhaseQueue {
+    /// `lock(&lock)`, the ring's lock taken (its address in `rcx`).
+    pub lock_fn: usize,
+    /// `unlock(&lock)`.
+    pub unlock_fn: usize,
+    /// The count of entries in the ring (32 bits).
+    pub queued: usize,
+    /// The full checks, one a push site.
+    pub full_checks: &'static [QueueFullCheck],
+}
+
+/// One of [`PhaseQueue::full_checks`].
+#[derive(Debug, Clone, Copy)]
+pub struct QueueFullCheck {
+    /// Its offset in the image.
+    pub rva: usize,
+    /// The 17 bytes there (`mov eax, [queued]`, `cmp eax, 80h`, `jz rel32`).
+    pub old: &'static [u8],
+    /// The register that holds the lock's address there: `rdi`, else `rbx`.
+    pub lock_in_rdi: bool,
+}
+
 /// The hooks of the build with this BLAKE3 hash, if we have any for it.
 pub fn hooks(blake3_hex: &str) -> Option<&'static Hooks> {
     HOOKS.iter().find(|h| h.blake3.eq_ignore_ascii_case(blake3_hex))
@@ -2543,6 +2604,25 @@ pub fn hooks(blake3_hex: &str) -> Option<&'static Hooks> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every full check is `mov eax, [rip+d]` to the table's count, `cmp eax,
+    /// 80h` and a `jz rel32`, 17 bytes, as `phase_queue_room` replaces them.
+    #[test]
+    fn the_phase_queue_full_checks_read_the_count_and_compare_with_128() {
+        for h in HOOKS {
+            let Some(q) = h.phase_queue else { continue };
+            assert!(!q.full_checks.is_empty());
+            for c in q.full_checks {
+                let b = c.old;
+                assert_eq!(b.len(), 17, "site {:#x}", c.rva);
+                assert_eq!(&b[..2], &[0x8B, 0x05], "mov eax, [rip+d] at {:#x}", c.rva);
+                let d = i32::from_le_bytes(b[2..6].try_into().unwrap());
+                assert_eq!((c.rva as i64 + 6 + i64::from(d)) as usize, q.queued, "count at {:#x}", c.rva);
+                assert_eq!(&b[6..11], &[0x3D, 0x80, 0, 0, 0], "cmp eax, 80h at {:#x}", c.rva);
+                assert_eq!(&b[11..13], &[0x0F, 0x84], "jz rel32 at {:#x}", c.rva);
+            }
+        }
+    }
 
     /// The early return's `je` is retargeted from the plain epilogue to the
     /// unlocking exit, and nothing else about the instruction changes.
