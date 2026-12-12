@@ -93,7 +93,7 @@ fn invalidate_mouse_layout() {
 /// should step back without dismissing the top-level F10 overlay.
 fn in_subview(s: &State) -> bool {
     if !classic(s) {
-        s.menu.look.ask_reset || s.menu.look.choosing.is_some()
+        s.menu.look.in_category || s.menu.look.ask_reset || s.menu.look.choosing.is_some()
     } else {
         s.menu.edit.is_some()
     }
@@ -350,9 +350,9 @@ pub(super) fn reset_all_opts(s: &mut State) -> Option<String> {
     }
 }
 
-/// Whether the classic panel is shown: it is unless the menu file asks for the new look.
+/// Sunset is the default. Keep the classic panel for explicit preferences and the GDI fallback.
 pub(super) fn classic(s: &State) -> bool {
-    value(s, "style").as_deref() != Some("new")
+    value(s, "style").as_deref() == Some("classic")
 }
 
 /// The console chosen for the next start (true: Series S).
@@ -665,6 +665,7 @@ fn input_locked(s: &mut State, held: u32, pad_buttons: u32, raw_vks: &[u8]) -> b
         if s.menu.open {
             close(s);
         } else {
+            mouse::cancel_shortcuts();
             s.menu.open = true;
             s.menu.look.pad = LAST_FROM_PAD.load(Ordering::Relaxed);
             s.menu.wheel_rem = 0;
@@ -863,6 +864,8 @@ fn classic_mouse_click(s: &mut State, nx: f32, ny: f32) -> bool {
 pub(super) fn close(s: &mut State) {
     s.menu.open = false;
     s.menu.look.choosing = None;
+    s.menu.look.in_category = false;
+    s.menu.look.ask_reset = false;
     s.menu.wheel_rem = 0;
     clear_mouse_queue();
     invalidate_mouse_layout();
@@ -956,7 +959,7 @@ fn act_on(s: &mut State, act: u32) {
     } else if act & CONFIRM != 0 && !special(o) {
         match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
             Some(var) => {
-                s.menu.note = Some(larp_core::i18n::format("menu.note.fixed_by_env", &[&var]));
+                s.menu.note = Some(larp_core::i18n::format("menu.note.fixed_by_env", &[&var.trim_start_matches("LARP_")]));
             }
             None => s.menu.edit = Some(index(s.opts[o].wanted)),
         }
@@ -1182,7 +1185,7 @@ fn act_on_controls(s: &mut State, act: u32) {
         match cur {
             ControlRow::Enabled if mouse::controls_mode() == mouse::ControlsMode::Pad => {
                 s.menu.note = Some(
-                    "Fixed by LARP_CONTROLS=pad in the environment: not changed here.".to_owned(),
+                    "Controller-only mode is locked at launch.".to_owned(),
                 );
             }
             ControlRow::Bind(control_idx) => {
@@ -1454,7 +1457,7 @@ fn control_row_info(item: ControlRow) -> (&'static str, String, &'static str, &'
             } else {
                 "now"
             },
-            "Enable PC mouse & keyboard input (controllers still work; LARP_CONTROLS=pad locks off).",
+            "Enable PC mouse & keyboard input (controllers still work).",
         ),
         ControlRow::Sensitivity => (
             "Mouse sensitivity",
@@ -1757,7 +1760,7 @@ fn show_classic(s: &State) {
     let (effect, effect_tone, state_line) = match selected {
         Some(o) => match (&o.env, o.def.env) {
             (Some((text, _)), Some(var)) => (
-                larp_core::i18n::format("menu.effect.env", &[&var, text]),
+                larp_core::i18n::format("menu.effect.env", &[&var.trim_start_matches("LARP_"), text]),
                 Tone::Fixed,
                 String::new(),
             ),
@@ -2250,7 +2253,8 @@ mod dialog_cap_tests {
         }
     }
 
-    fn test_state(menu: Menu) -> super::super::State {
+    fn test_state(mut menu: Menu) -> super::super::State {
+        menu.values.get_or_insert_with(|| std::collections::BTreeMap::from([("style".to_owned(), "classic".to_owned())]));
         super::super::State {
             path: std::path::PathBuf::new(),
             file: super::super::file::File::parse(""),
@@ -2322,7 +2326,7 @@ mod dialog_cap_tests {
         let mut s = test_state(menu);
         clear_mouse_queue();
         // Switch tab and invalidate layout as `input_with_state` does before draining clicks.
-        act_on(&mut s, NEXT_PAGE);
+        act_on(&mut s, DOWN);
         invalidate_mouse_layout();
         on_mouse_click(0.25, 0.25);
         assert!(!drain_mouse(&mut s), "stale click before redraw must miss safely");

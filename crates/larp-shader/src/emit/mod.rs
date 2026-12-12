@@ -299,6 +299,47 @@ pub fn uniform_loads() -> bool {
     })
 }
 
+/// Whether the clean-up keeps the first-lane reads of pixel programs (`LARP_KEEP_FIRST_LANE`).
+/// Unset: wherever the heap first-lane workaround is on ([`heap_first_lane_enabled`]: Windows
+/// AMD hosts, RDNA 2, 3 and 4 alike), so the reads it puts ahead of heap handles are not folded
+/// away where every lane provably holds the same index. `0` / `off` folds them as before;
+/// `1` / `on` keeps them on any host. Part of the translation: the shader cache keys on it
+/// ([`crate::SWITCHES`], and its value as this host takes it). From iceboerg00/larp-amd
+/// amd-4.7.1 (`9fc9808c`), where folding them lost the device on RX 6000 cards; it also
+/// restores the reads on RX 7000 / 9000, where they had fixed a device loss in fights (their
+/// issue 247).
+pub fn keep_first_lane() -> bool {
+    keep_first_lane_for(
+        std::env::var("LARP_KEEP_FIRST_LANE").ok().as_deref(),
+        heap_first_lane_enabled(),
+    )
+}
+
+/// [`keep_first_lane`] from the switch's value and whether the heap workaround is on.
+pub(crate) fn keep_first_lane_for(value: Option<&str>, heap_first_lane: bool) -> bool {
+    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("0" | "off" | "false" | "no") => false,
+        Some("1" | "on" | "true" | "yes") => true,
+        _ => heap_first_lane,
+    }
+}
+
+#[cfg(test)]
+mod keep_first_lane_tests {
+    #[test]
+    fn the_switch_wins_and_unset_follows_the_heap_workaround() {
+        use super::keep_first_lane_for as k;
+        for heap in [false, true] {
+            assert_eq!(k(None, heap), heap);
+            assert_eq!(k(Some("auto"), heap), heap);
+            assert!(!k(Some("0"), heap));
+            assert!(!k(Some(" OFF "), heap));
+            assert!(k(Some("1"), heap));
+            assert!(k(Some("on"), heap));
+        }
+    }
+}
+
 /// The clean-up passes that run over a translated program before it is
 /// written (`bitcode::opt`): a set of that module's pass bits. Every pass
 /// is exact, so the switch is for telling a translator fault from a

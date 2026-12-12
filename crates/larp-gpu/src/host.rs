@@ -3711,8 +3711,15 @@ fn create() -> windows::core::Result<Host> {
             tracing::info!(
                 bvh_fences = larp_shader::emit::bvh_fences_enabled(),
                 heap_first_lane = larp_shader::emit::heap_first_lane_enabled(),
+                keep_first_lane = larp_shader::emit::keep_first_lane(),
                 "host device: AMD GPU detected (AMD workarounds active; NVIDIA unaffected)"
             );
+            if let Some(chosen) = crate::ags::chosen_family() {
+                tracing::info!(
+                    "host device: AMD generation {} as chosen (LARP_AMD_GEN / options.ini amd_generation), not as detected",
+                    chosen.label()
+                );
+            }
         }
         if let Some(programs) = larp_shader::emit::no_live_quads_key() {
             tracing::info!(
@@ -4949,9 +4956,13 @@ fn scratch_buffer(host: &Host, size: u64) -> Option<(ID3D12Resource, *mut u8, bo
 }
 
 /// Things of some sizes that nothing holds now, kept for whoever next asks
-/// for one of the same size.
+/// for one of the same size: one stack per size (the scratch sizes are
+/// three), so a take or a give is a pop or a push under [`SPARE`]'s lock,
+/// not a search of every kept chunk and a shift of those after it.
+/// Adapted from Altroo's VODKA #909 (per-size stacks; VODKA has two sizes).
 struct Spare<T> {
-    kept: Vec<(T, u64)>,
+    /// `(size, stack)`, the stack's last the one given last.
+    kept: Vec<(u64, Vec<T>)>,
     bytes: u64,
 }
 
@@ -4962,9 +4973,9 @@ impl<T> Spare<T> {
 
     /// A kept thing of `size` bytes, the one given last.
     fn take(&mut self, size: u64) -> Option<T> {
-        let at = self.kept.iter().rposition(|(_, s)| *s == size)?;
+        let thing = self.kept.iter_mut().find(|(s, _)| *s == size)?.1.pop()?;
         self.bytes -= size;
-        Some(self.kept.remove(at).0)
+        Some(thing)
     }
 
     /// Keeps `thing` (`size` bytes) unless that takes the kept bytes past
@@ -4974,14 +4985,21 @@ impl<T> Spare<T> {
             return Some(thing);
         }
         self.bytes += size;
-        self.kept.push((thing, size));
+        match self.kept.iter_mut().find(|(s, _)| *s == size) {
+            Some((_, stack)) => stack.push(thing),
+            None => self.kept.push((size, vec![thing])),
+        }
         None
     }
 
     /// Drains all kept entries and returns them alongside total drained bytes.
     fn drain(&mut self) -> (Vec<(T, u64)>, u64) {
         let bytes = std::mem::replace(&mut self.bytes, 0);
-        (std::mem::take(&mut self.kept), bytes)
+        let drained = std::mem::take(&mut self.kept)
+            .into_iter()
+            .flat_map(|(size, stack)| stack.into_iter().map(move |thing| (thing, size)))
+            .collect();
+        (drained, bytes)
     }
 }
 
@@ -18067,13 +18085,15 @@ impl Host {
             .is_some_and(|d| d.VendorId == 0x1002)
     }
 
-    /// Native AMD ASIC family via AGS (`AGSGPUInfo`), falling back to adapter
-    /// description matching when `amd_ags_x64.dll` is not loaded.
+    /// The AMD ASIC family: as chosen (`LARP_AMD_GEN`, [`crate::ags::chosen_family`]), else
+    /// native via AGS (`AGSGPUInfo`), falling back to adapter description matching when
+    /// `amd_ags_x64.dll` is not loaded.
     pub(crate) fn amd_asic_family(&self) -> Option<crate::ags::AsicFamily> {
         if !self.is_amd() {
             return None;
         }
-        crate::ags::asic_family()
+        crate::ags::chosen_family()
+            .or_else(crate::ags::asic_family)
             .or_else(|| crate::ags::asic_family_from_description(&self.adapter_name()))
     }
 
@@ -20101,10 +20121,32 @@ pub(crate) mod pix_test_support {
         let mut spare = Spare::new();
         assert!(spare.give(1u32, 4 << 20, 16 << 20).is_none());
         assert!(spare.give(2u32, 256 << 10, 16 << 20).is_none());
-        let (drained, bytes) = spare.drain();
+        let (mut drained, bytes) = spare.drain();
+        drained.sort_unstable();
         assert_eq!(drained, vec![(1u32, 4 << 20), (2u32, 256 << 10)]);
         assert_eq!(bytes, (4 << 20) + (256 << 10));
         assert_eq!(spare.drain(), (Vec::new(), 0));
+    }
+
+    #[test]
+    fn spare_takes_the_last_given_of_a_size_and_keeps_the_byte_limit() {
+        let mut spare = Spare::new();
+        assert!(spare.give(1u32, 4 << 20, 9 << 20).is_none());
+        assert!(spare.give(2u32, 1 << 20, 9 << 20).is_none());
+        assert!(spare.give(3u32, 4 << 20, 9 << 20).is_none());
+        // Past the limit: handed back, nothing counted.
+        assert_eq!(spare.give(4u32, 4 << 20, 9 << 20), Some(4));
+        assert_eq!(spare.bytes, 9 << 20);
+        assert_eq!(spare.take(256 << 10), None);
+        assert_eq!(spare.take(4 << 20), Some(3));
+        assert_eq!(spare.take(4 << 20), Some(1));
+        assert_eq!(spare.take(4 << 20), None);
+        assert_eq!(spare.take(1 << 20), Some(2));
+        assert_eq!(spare.bytes, 0);
+        // An emptied size's stack is reused.
+        assert!(spare.give(5u32, 4 << 20, 9 << 20).is_none());
+        assert_eq!(spare.kept.len(), 2);
+        assert_eq!(spare.take(4 << 20), Some(5));
     }
 }
 

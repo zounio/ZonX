@@ -1,0 +1,63 @@
+# Sunset launcher
+
+Open **Launch Larp.exe** or use `bin\launch.ps1 -Setup`. The two console shortcuts open the same window with the corresponding console selected. Calling the script directly without `-Setup` still supports unattended launches.
+
+Click a row and choose from the dropdown. Changes last for one launch. The child script validates the choices after it has loaded its normal defaults. Reset changes restores the initial configuration.
+
+| Controls | Input | Prompts |
+| --- | --- | --- |
+| Automatic | Automatic | Automatic |
+| Mouse & keyboard | Mouse and keyboard enabled | Keycaps |
+| Xbox controller | Gamepad | Xbox |
+| PlayStation controller | Gamepad | PlayStation |
+| Gamepad (auto icons) | Gamepad | Automatic |
+
+## Key bindings
+
+A new installation seeds controller-bindings.ini from the embedded pc-defaults.ini on first use. **Restore defaults** previews the full preset in the editor. Save applies it to all five layouts. Discard keeps the previous file. Gold labels show physical keys. The gray descriptions assume the game's Default pad layout.
+
+The preset translates [GTA V PC controls](https://thegta.wiki/wiki/controls-for-gta-v/) to the [GTA VI controller layout](https://www.gtabase.com/articles/gta-6/gta-6-controls-guide-ps5-xbox-button-layout) by action.
+
+| Action | PC | GTA V Xbox / PS | GTA VI Xbox / PS |
+|---|---|---|---|
+| Run | Shift | A / Cross | LS click / L3 |
+| Jump | Space | X / Square | A / Cross |
+| Stealth or crouch | Ctrl | LS click / L3 | B / Circle |
+| Cover | Q | RB / R1 | RB / R1 |
+| Enter or exit | F | Y / Triangle | Y / Triangle |
+| Handbrake | Space | RB / R1 | A / Cross |
+| Headlights | H | D-pad right | B / Circle |
+| Aircraft yaw | A and D | LB and RB / L1 and R1 | X and B / Square and Circle |
+
+WASD on foot follows the classic controls.ini movement settings for native walk speed. The native rows assume that file uses its original WASD layout. Mouse movement stays on the native camera. W and S control the pedals or throttle. Numpad 4 and 6 roll, 8 and 5 pitch. The build keeps G for horn or landing gear and M for the map. Some functions have no exact equivalent across games. The launcher maps buttons and simultaneous chords, so context-sensitive actions still depend on the game.
+
+Open **Edit key bindings**. Choose On foot, Vehicle, Boat, Aircraft or Passenger. The game selects the layout from the current seat. On foot is the fallback when the seat is unavailable. The Xbox and PlayStation views share assignments.
+
+Click a controller button, trigger, stick center or direction. For a chord, enable **Combination** and select additional buttons. Pick a press behavior and click **Assign key or mouse**, then press a key or one of five mouse buttons. Underlined behaviors already have assignments. Tap and hold can use different keys for the same control. **Next saved** cycles the assignments for the active layout. Multiple controls activate simultaneously. Choose **While held** to follow the physical press, **Tap** for a single 90 ms press, or a timed hold of 0.5, 1, 2 or 3 seconds. A held key does not repeat a timed press. Esc cancels capture, and F5 through F10 stay reserved.
+
+**Save bindings** persists overrides in the package root in `controller-bindings.ini`. The previous version is backed up as `controller-bindings.ini.bak`. **Remove** followed by **Save bindings** unbinds the selected input in that layout. Existing controls.ini mappings stay in place. Overrides affect gameplay through the mouse and keyboard input path, with mouse buttons active during capture. They do not change navigation in F10, on the world map or in title menus. Select **Mouse & keyboard** when playing with overrides while a physical gamepad is connected.
+
+## Startup settings
+
+**Advanced → Stream budget** offers the saved setting, the console budget and a GPU estimate. Series X uses 6236 MB and Series S uses 3977 MB as reference values. Auto passes `--stream-budget auto` so the game can use the live process budget and actual adapter. The preview uses the primary display's physical memory when Windows provides it. On systems with multiple adapters or limited free VRAM the result can differ.
+
+**Shader prewarm** is on by default. Skipping it may cause stutter. A moving bar covers scanning. Once counts become available, the bar shows completed pipelines divided by the reported total. The launcher closes when the game process starts. PowerShell continues collecting output in `logs\play.log`.
+
+**F10** opens the sidebar. Use Up and Down to move, Enter / Cross / A to enter and Esc / Circle / B to go back. Left and Right adjust the selected setting. F9 cycles the performance views. Gold bars mark frames taking over 1.5 times the recent median.
+
+## Build and test
+
+Run from the launcher source directory on Windows.
+
+```powershell
+& "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /win32icon:zx.ico '/out:Launch Larp.exe' /r:System.Windows.Forms.dll /r:System.Drawing.dll /resource:pc-defaults.ini /resource:xbox.png /resource:dualsense.png Launcher.cs Sunset.cs Bindings.cs
+.\tests\Smoke.ps1
+```
+
+The test uses a temporary package and a simulated game. It exercises the mouse controls, applies per-run overrides, checks pipeline counts and verifies the launcher closes. It leaves the rendered screens in the temporary package.
+
+Install the executable and both console shortcuts at the package root. Place `launch.ps1` and `sunset.ps1` in its `bin` folder. This launch script carries the local ZonX package defaults. Preserve any custom defaults when integrating into a different package.
+
+## Controller images
+
+The front views are embedded resources. Sources are [Microsoft Xbox Wireless Controller](https://cdn-dynmedia-1.microsoft.com/is/image/microsoftcorp/gldn-Xbox-Cntrl-Black-b00?fmt=png-alpha&wid=600) and [Sony DualSense](https://gmedia.playstation.com/is/image/SIEPDC/dualsense-controller-product-thumbnail-01-en-14sep21?fmt=png-alpha&wid=600). Redistribution rights for these product images have not been verified. Review before publishing.

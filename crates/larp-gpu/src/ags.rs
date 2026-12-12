@@ -810,6 +810,26 @@ pub(crate) fn set_marker(list: &ID3D12GraphicsCommandList, name: &str) {
     });
 }
 
+/// The AMD generation the user chose (`LARP_AMD_GEN`; the launcher's `amd_generation` in
+/// `options.ini`): `rdna2`, `rdna3` or `rdna4` (also `2`/`3`/`4`, `rx6000`/`rx7000`/`rx9000`).
+/// Unset, `auto` or anything else: none, the card's own as AGS or its name says. For a card
+/// whose generation is detected wrong; only AMD hosts read it ([`crate::host`]'s
+/// `amd_asic_family`).
+pub(crate) fn chosen_family() -> Option<AsicFamily> {
+    static CHOSEN: std::sync::OnceLock<Option<AsicFamily>> = std::sync::OnceLock::new();
+    *CHOSEN.get_or_init(|| family_choice(std::env::var("LARP_AMD_GEN").ok().as_deref()))
+}
+
+/// [`chosen_family`] from the switch's value.
+pub(crate) fn family_choice(value: Option<&str>) -> Option<AsicFamily> {
+    match value?.trim().to_ascii_lowercase().replace([' ', '_', '-'], "").as_str() {
+        "rdna2" | "2" | "rx6000" => Some(AsicFamily::Rdna2),
+        "rdna3" | "3" | "rx7000" => Some(AsicFamily::Rdna3),
+        "rdna4" | "4" | "rx9000" => Some(AsicFamily::Rdna4),
+        _ => None,
+    }
+}
+
 /// Fallback adapter-name classification used when `amd_ags_x64.dll` is not loaded.
 pub(crate) fn asic_family_from_description(description: &str) -> Option<AsicFamily> {
     let upper = description.to_ascii_uppercase();
@@ -862,6 +882,26 @@ mod tests {
         assert_eq!(parse_pkg_version("1.3.0"), make_version(1, 3, 0));
         assert_eq!(parse_pkg_version("1.3.0-rc.5"), make_version(1, 3, 0));
         assert_eq!(parse_pkg_version("invalid"), AGS_UNSPECIFIED_VERSION);
+    }
+
+    #[test]
+    fn the_chosen_generation_is_read_from_its_names() {
+        for (value, want) in [
+            ("rdna2", Some(AsicFamily::Rdna2)),
+            (" RDNA 2 ", Some(AsicFamily::Rdna2)),
+            ("rx6000", Some(AsicFamily::Rdna2)),
+            ("3", Some(AsicFamily::Rdna3)),
+            ("rdna_3", Some(AsicFamily::Rdna3)),
+            ("RX-9000", Some(AsicFamily::Rdna4)),
+            ("rdna4", Some(AsicFamily::Rdna4)),
+            ("auto", None),
+            ("", None),
+            ("rdna1", None),
+            ("5", None),
+        ] {
+            assert_eq!(family_choice(Some(value)), want, "{value:?}");
+        }
+        assert_eq!(family_choice(None), None);
     }
 
     #[test]

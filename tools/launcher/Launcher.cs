@@ -3,15 +3,14 @@
 //
 //   - no game-dir.txt yet (or the folder in it has no game): asks for the game's folder
 //     with a folder picker and writes game-dir.txt, as configure.cmd does;
-//   - then runs bin\launch.ps1 (the same script series-x.cmd runs, so options.ini and
-//     every LARP_* set there still apply) and waits for the game to end;
-//   - if the game ends with an error, shows the end of logs\play.log.
+//   - Sunset displays launch settings and monitors shader preparation.
+//   - The window closes when launch.ps1 starts the game. PowerShell owns log collection.
 //
 // Arguments are handed on to launch.ps1: "Launch Larp.exe" -SeriesS, -Intro.
 //
 // Build (no SDK needed, the compiler ships with Windows):
-//   C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:winexe
-//     /out:"Launch Larp.exe" /r:System.Windows.Forms.dll Launcher.cs
+//   C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:winexe /win32icon:zx.ico
+//     /out:"Launch Larp.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /resource:pc-defaults.ini /resource:xbox.png /resource:dualsense.png Launcher.cs Sunset.cs Bindings.cs
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -21,13 +20,15 @@ using System.Windows.Forms;
 
 static class Launcher
 {
-    const string Title = "Larp";
+    const string Title = "ZonX";
 
     [STAThread]
     static int Main(string[] args)
     {
         try
         {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
             return Run(args);
         }
         catch (Exception e)
@@ -43,7 +44,7 @@ static class Launcher
         string launch = Path.Combine(here, "bin", "launch.ps1");
         if (!File.Exists(launch))
         {
-            throw new Exception("bin\\launch.ps1 is not here.\n\nPut \"Launch Larp.exe\" in the Larp folder "
+            throw new Exception("bin\\launch.ps1 is not here.\n\nPut the launcher in the game tools folder "
                 + "(the one with series-x.cmd and the bin folder) and start it from there.");
         }
 
@@ -57,10 +58,18 @@ static class Launcher
 
         if (Process.GetProcessesByName("larp").Length > 0)
         {
-            MessageBox.Show("Larp is already running.", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("ZonX is already running.", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
         }
 
+        // Keep prewarm-only automation headless.
+        if (!args.Any(a => a.Equals("-Prewarm",StringComparison.OrdinalIgnoreCase)))
+        {
+            using (var form = new Sunset(here,args)) {
+                Application.Run(form);
+                return form.Result;
+            }
+        }
         var passOn = string.Join(" ", args.Select(Quote));
         var psi = new ProcessStartInfo
         {
@@ -140,7 +149,7 @@ static class Launcher
         }
     }
 
-    static string Quote(string s)
+    internal static string Quote(string s)
     {
         return s.Length > 0 && s.IndexOfAny(new[] { ' ', '\t', '"' }) < 0 ? s : "\"" + s.Replace("\"", "\\\"") + "\"";
     }

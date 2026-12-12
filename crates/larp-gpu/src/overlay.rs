@@ -53,7 +53,7 @@ pub enum Band {
     /// A bar graph across the row, oldest bar first, the newest against
     /// the right margin: each bar's height (255 the row's) and colour.
     /// Its spans are not drawn.
-    Bars(Vec<(u8, Tone)>),
+    Bars(Vec<(u8, Tone)>, u8),
     /// A row of two lines' height whose first span is drawn at twice the
     /// size (each of its characters takes two columns); the other spans
     /// stand on its baseline.
@@ -110,7 +110,7 @@ impl Panel {
         };
         let mut wanted = edge.max(least);
         for row in &self.rows {
-            if matches!(row.band, Band::Bars(_) | Band::Meter { .. } | Band::Rule) {
+            if matches!(row.band, Band::Bars(..) | Band::Meter { .. } | Band::Rule) {
                 continue;
             }
             let mut spans: Vec<(u16, u16)> =
@@ -378,7 +378,7 @@ impl Look {
 const BACKGROUND: [u8; 3] = [16, 18, 24];
 const BORDER: [u8; 3] = [58, 74, 102];
 const TITLE_BAND: [u8; 3] = [26, 32, 46];
-const SELECTED_BAND: [u8; 3] = [36, 54, 86];
+const SELECTED_BAND: [u8; 3] = [92, 48, 47];
 const RULE: [u8; 3] = [46, 54, 70];
 const MARK: [u8; 3] = [238, 241, 246];
 
@@ -386,9 +386,9 @@ fn tone(tone: Tone) -> [u8; 3] {
     match tone {
         Tone::Heading => [238, 241, 246],
         Tone::Text => [214, 220, 230],
-        Tone::Dim => [128, 138, 152],
-        Tone::Value => [146, 210, 255],
-        Tone::Fixed => [228, 182, 100],
+        Tone::Dim => [188, 186, 201],
+        Tone::Value => [255, 163, 138],
+        Tone::Fixed => [255, 208, 140],
         Tone::Now => [132, 204, 148],
         Tone::Later => [212, 170, 112],
         Tone::Rgb(colour) => colour,
@@ -399,7 +399,8 @@ fn row_height(band: &Band, look: &Look) -> u32 {
     match band {
         Band::Title => TITLE_H,
         Band::Rule => RULE_H,
-        Band::Bars(_) | Band::Head => 2 * look.row,
+        Band::Bars(..) => 3 * look.row,
+        Band::Head => 2 * look.row,
         Band::Meter { thick, .. } => u32::from(*thick) + 3,
         Band::Plain | Band::Selected => look.row,
     }
@@ -479,12 +480,19 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 let line = px(y + rh / 2);
                 fill(px(look.margin), line, width - px(look.margin), line + one, RULE);
             }
-            Band::Bars(bars) => {
+            Band::Bars(bars, sixty) => {
                 // A baseline, and the bars standing on it in slots of three
                 // (two of bar, one of gap) before scaling.
                 let (left, right) = (look.margin, w - look.margin);
                 let base = y + rh - 1;
                 fill(px(left), px(base), px(right), y1, RULE);
+                // Dashed 60 and 30 FPS reference lines on the same scale as the bars.
+                for level in [u32::from(*sixty), 2 * u32::from(*sixty)] {
+                    let yy = base - level.min(255) * (rh - 2) / 255;
+                    for x in (left..right).step_by(9) {
+                        fill(px(x), px(yy), px((x+5).min(right)), px(yy+1), [110,95,111]);
+                    }
+                }
                 let shown = bars.len().min(((right - left) / 3) as usize);
                 let mut x = right - shown as u32 * 3;
                 for &(tall, tone_of) in &bars[bars.len() - shown..] {

@@ -1468,6 +1468,9 @@ impl Module {
         // `amdxc64` crashes when it shares a uniform handle with the loads, see
         // `heap_index_kinds`. Not in CNF-KittyGasm's port.)
         let keep_heap_flags = crate::emit::host_is_amd();
+        // (An AMD host's pixel program: its first-lane reads are the driver workaround ahead
+        // of heap handles, `Module::set_keep_first_lane`.)
+        let keep_first_lane = self.keep_first_lane;
         let (repl, heap) = {
             let u = self.wave_uniform();
             let mut repl: Vec<Option<V>> = vec![None; self.insts.len()];
@@ -1479,7 +1482,8 @@ impl Module {
                 if b == usize::MAX {
                     continue;
                 }
-                if let Some(x) = self.first_lane_of(V::Inst(i as u32))
+                if !keep_first_lane
+                    && let Some(x) = self.first_lane_of(V::Inst(i as u32))
                     && u.is_u(x, b)
                     && !(keep_loads && self.is_first_lane_load(x))
                 {
@@ -5592,6 +5596,30 @@ mod wave_tests {
         k.m.terminate(exit, Term::Ret);
         k.m.optimise(ALL);
         assert_eq!(calls(&k.m, "dx.op.waveReadLaneFirst"), 0);
+    }
+
+    /// An AMD host's pixel program (`Module::set_keep_first_lane`): a first-lane read of a
+    /// value every lane holds the same stays, it is the driver workaround ahead of a heap
+    /// handle (iceboerg00/larp-amd amd-4.7.1). The same module without the flag folds it.
+    #[test]
+    fn a_kept_first_lane_read_of_one_value_stays() {
+        for keep in [false, true] {
+            let mut k = kit();
+            k.m.set_keep_first_lane(keep);
+            let (h, exit, n, next) = counted_loop(&mut k, false);
+            let r = k.first(h, n);
+            k.store(h, r);
+            let r = k.first(exit, next);
+            k.store(exit, r);
+            k.m.terminate(exit, Term::Ret);
+            k.m.optimise(ALL);
+            let left = calls(&k.m, "dx.op.waveReadLaneFirst");
+            if keep {
+                assert_eq!(left, 2, "a kept first-lane read was folded away");
+            } else {
+                assert_eq!(left, 0);
+            }
+        }
     }
 
     #[test]

@@ -301,9 +301,26 @@ pub(crate) struct Module {
     blocks: Vec<Block>,
     mds: Vec<MdDef>,
     named: Vec<(String, Vec<Md>)>,
+    /// The first-lane reads stay as the lowering made them ([`Module::set_keep_first_lane`]).
+    keep_first_lane: bool,
 }
 
 impl Module {
+    /// Keeps every `dx.op.waveReadLaneFirst` where the clean-up (`opt.rs`,
+    /// `fold_uniform_wave_reads`) would put the value read in its place because every lane
+    /// holds the same.
+    ///
+    /// For a pixel program on an AMD host (`emit::keep_first_lane`): the lowering reads a heap
+    /// index as one value for the wave ahead of `createHandleFromHeap`
+    /// (`Shader::heap_handle_with_first_lane`) because `amdxc64` makes a wrong view-heap
+    /// address from an index loaded per lane, even when every lane holds the same. Folding the
+    /// read away for that very reason takes the workaround away: in iceboerg00/larp-amd 4.7
+    /// every RX 6000 card lost the device on entering the world (a page fault past the view
+    /// heap; their issues 1077-1092, fixed in amd-4.7.1 `9fc9808c`).
+    pub(crate) fn set_keep_first_lane(&mut self, on: bool) {
+        self.keep_first_lane = on;
+    }
+
     fn ty(&mut self, def: TypeDef) -> Ty {
         if let Some(&t) = self.type_ids.get(&def) {
             return Ty(t);

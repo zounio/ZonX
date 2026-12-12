@@ -197,11 +197,16 @@ pub(crate) use sampler::frame;
 /// Frame times (ms) for the 1% low, 0.1% low, and longest frame. Both F9
 /// panels use the mean duration of the slowest fraction of title frames.
 pub(super) fn frame_lows(times: impl ExactSizeIterator<Item = f32>) -> Option<[f32; 3]> {
+    frame_lows_in(times, &mut Vec::new())
+}
+
+fn frame_lows_in(times: impl ExactSizeIterator<Item = f32>, samples: &mut Vec<f32>) -> Option<[f32; 3]> {
     let count = times.len();
     if count < 100 {
         return None;
     }
-    let mut samples: Vec<_> = times.collect();
+    samples.clear();
+    samples.extend(times);
     let one = count.div_ceil(100);
     let tenth = count.div_ceil(1000);
     let descending = |a: &f32, b: &f32| b.total_cmp(a);
@@ -292,6 +297,7 @@ mod sampler {
         /// and their sum.
         minute: VecDeque<f32>,
         minute_ms: f32,
+        lows_scratch: Vec<f32>,
         refreshed: Option<Instant>,
         /// The presents' count at the last refreshes, oldest first.
         presents: VecDeque<(Instant, u64)>,
@@ -433,6 +439,7 @@ mod sampler {
                 times: VecDeque::with_capacity(graph(COLUMNS) + 1),
                 minute: VecDeque::new(),
                 minute_ms: 0.0,
+                lows_scratch: Vec::new(),
                 refreshed: None,
                 presents: VecDeque::with_capacity(PRESENT_SAMPLES + 1),
                 times_scratch: Vec::with_capacity(graph(COLUMNS) + 1),
@@ -759,7 +766,7 @@ mod sampler {
                 let mut after = rate.chars().count() as u16 * 2 + 1;
                 head.push(span(0, rate, Tone::Heading));
                 if let Some(shown) = shown {
-                    let shown = format!("({shown:.0})");
+                    let shown = format!("({shown:.0} out)");
                     let width = shown.chars().count() as u16;
                     head.push(span(after, shown, Tone::Rgb(GENERATED)));
                     after += width + 1;
@@ -775,9 +782,10 @@ mod sampler {
             // of it in use and its use; the card with how busy it was in the
             // frame line's last second and its own memory in use; the time
             // since the start and the build.
-            let mut rows = Vec::new();
+            let mut rows = Vec::with_capacity(36);
+            let groups = crate::host::host().and_then(|h| h.video_memory_groups());
+            let [made, loaded, making, waiting] = crate::pipeline::host_counts();
             {
-                let groups = crate::host::host().and_then(|h| h.video_memory_groups());
                 let busy = f32::from_bits(BUSY.load(Ordering::Relaxed));
                 let frame_time = if n > 0 { format!("{:.1} ms", sum / n as f32) } else { "-".to_owned() };
                 rows.push(device(cpu_name(), format!("{:.1} GB  {frame_time}", gb(crate::host::private_resident()))));
@@ -794,8 +802,17 @@ mod sampler {
                 if let Some(t) = uptime() {
                     rows.push(line(larp_core::i18n::text("perf.session"), t, Tone::Value));
                 }
-                rows.push(line(larp_core::i18n::text("perf.version"), "ZonX 1.0.3", Tone::Dim));
+
             }
+            let device_rows = rows.len();
+            rows.push(Row {
+                band: Band::Plain,
+                spans: vec![
+                    span(0, "ZON", Tone::Rgb([250, 248, 246])),
+                    span(3, "X", Tone::Rgb([255, 137, 111])),
+                    right(crate::build_name().trim_start_matches("ZonX "), Tone::Dim),
+                ],
+            });
             rows.push(Row { band: Band::Head, spans: head });
             // The frames' times, a bar each, the top of the graph the
             // longest (at least 33.3 ms, a frame at 30 fps); one more than
@@ -809,24 +826,32 @@ mod sampler {
                 *self.times_scratch.select_nth_unstable_by(mid, f32::total_cmp).1
             };
             let top = longest.max(1000.0 / 30.0);
+            let mut hitches = 0;
             let bars = self
                 .times
                 .iter()
                 .map(|&ms| {
-                    let tone = if ms > 1.5 * median { Tone::Fixed } else { Tone::Value };
+                    let tone = if ms > 1.5 * median {
+                        hitches += 1;
+                        Tone::Rgb([255, 208, 140])
+                    } else {
+                        Tone::Rgb([255, 137, 111])
+                    };
                     ((ms / top * 255.0).clamp(0.0, 255.0) as u8, tone)
                 })
                 .collect();
             rows.push(Row {
-                band: Band::Bars(bars),
+                band: Band::Bars(bars, ((1000.0 / 60.0) / top * 255.0).round() as u8),
                 spans: Vec::new(),
             });
+            if median > 0.0 {
+                rows.push(line("Median / peak", format!("{median:.1} / {longest:.1} ms"), Tone::Value));
+                rows.push(line("Hitches", format!("{hitches} / {} frames", self.times.len()), if hitches > 0 { Tone::Fixed } else { Tone::Dim }));
+            }
             // The last minute's frames: the slowest hundredth and the
             // slowest thousandth of them, each as the mean of those
             // frames' times (at least one frame), and the longest.
-            // merge: upstream's shared `frame_lows` (tested) replaces the fork's inline
-            // select_nth over `minute_scratch`; same result, one allocation a refresh.
-            if let Some([one, tenth, longest]) = super::frame_lows(self.minute.iter().copied()) {
+            if let Some([one, tenth, longest]) = super::frame_lows_in(self.minute.iter().copied(), &mut self.lows_scratch) {
                 rows.push(line(larp_core::i18n::text("perf.1pct_low"), rate_and_time(one), Tone::Value));
                 rows.push(line(larp_core::i18n::text("perf.01pct_low"), rate_and_time(tenth), Tone::Value));
                 rows.push(line(larp_core::i18n::text("perf.longest"), rate_and_time(longest), Tone::Dim));
@@ -840,8 +865,7 @@ mod sampler {
                 [&BUSY, &COPIED].map(|v| f32::from_bits(v.load(Ordering::Relaxed)));
             // What limits the frame rate, and the process's processor load.
             {
-                let vram = crate::host::host().and_then(|h| h.video_memory_groups());
-                let [_, _, making, waiting] = crate::pipeline::host_counts();
+                let vram = groups;
                 let (text, tone) = limit(LimitInput {
                     vram_used: vram.map_or(0, |g| g[0][1]),
                     vram_target: vram.map_or(0, |g| crate::cardmem::figures().map_or(g[0][0], |f| f.target())),
@@ -850,9 +874,9 @@ mod sampler {
                     pipelines_making: making.max(waiting),
                     gpu_busy: busy,
                 });
-                rows.push(line("Limit", text, tone));
+                rows.push(line("Likely limit", text, tone));
                 if let Some(cpu) = self.cpu.sample(now) {
-                    rows.push(line("CPU load", format!("{cpu:.0}%"), Tone::Value));
+                    rows.push(line("Process CPU", format!("{cpu:.0}%"), Tone::Value));
                 }
             }
             if !copied.is_nan() {
@@ -880,7 +904,7 @@ mod sampler {
                 rows.push(line("System commit", format!("{:.1} / {:.1} GB", gb(used), gb(limit)), Tone::Value));
                 rows.push(line("Commit headroom", format!("{:.1} GB", gb(headroom)), Tone::Value));
             }
-            if let Some(g) = crate::host::host().and_then(|h| h.video_memory_groups()) {
+            if let Some(g) = groups {
                 let over = |group: [u64; 4]| if group[1] > group[0] { Tone::Fixed } else { Tone::Value };
                 let target = crate::cardmem::figures().map_or(g[0][0], |f| f.target());
                 rows.push(line("VRAM", format!("{:.1} / {:.1} / {:.1} GB", gb(g[0][1]), gb(target), gb(g[0][0])), over(g[0])));
@@ -960,7 +984,6 @@ mod sampler {
             // Host pipelines made and loaded so far; and, while any is being
             // made, those being made now and those queued behind them (the
             // queue's count holds both).
-            let [made, loaded, making, waiting] = crate::pipeline::host_counts();
             rows.push(line(larp_core::i18n::text("perf.pipelines"), format!("{}", made + loaded), Tone::Value));
             if waiting > 0 {
                 let queued = waiting.saturating_sub(making);
@@ -970,10 +993,44 @@ mod sampler {
                     Tone::Fixed,
                 ));
             }
+            // Lead with performance. Hardware and session metadata follow the diagnostics.
+            rows.rotate_left(device_rows);
             Panel { columns: COLUMNS, rows }
         }
     }
 
+
+    #[test]
+    fn sunset_graph_counts_same_hitches_it_highlights_and_reuses_history_storage() {
+        let now = Instant::now();
+        let mut times = VecDeque::from(vec![16.0; graph(COLUMNS)]);
+        times[1] = 24.0; // At the threshold is not a hitch.
+        times[25] = 25.0;
+        times[65] = 36.0;
+        let mut sampler = Sampler {
+            session: 0, last: now, times, minute: VecDeque::from(vec![16.0; 3750]),
+            minute_ms: 60_000.0, lows_scratch: Vec::new(), refreshed: Some(now),
+            presents: VecDeque::new(), times_scratch: Vec::new(), columns: COLUMNS,
+            rt: Seen::new(0), upscales: Seen::new(0), cpu: CpuMeter::new(),
+        };
+        let panel = sampler.panel(now).fit(COLUMNS);
+        let capacity = sampler.lows_scratch.capacity();
+        assert!(capacity >= 3750);
+        let bars = panel.rows.iter().find_map(|r| match &r.band {
+            Band::Bars(bars, _) => Some(bars),
+            _ => None,
+        }).unwrap();
+        assert_eq!(bars.iter().filter(|(_, t)| matches!(t, Tone::Rgb([255, 208, 140]))).count(), 2);
+        assert!(panel.rows.iter().any(|r| r.spans.iter().any(|s| s.text == "2 / 120 frames")));
+        let _ = sampler.panel(now + REFRESH);
+        assert_eq!(sampler.lows_scratch.capacity(), capacity);
+        if let Some(path) = std::env::var_os("LARP_PERF_SHOT") {
+            let pic = super::super::raster(&panel, super::super::Look::corner(1.0));
+            let mut out = format!("P6\n{} {}\n255\n", pic.width, pic.height).into_bytes();
+            out.extend_from_slice(pic.pixels.as_flattened());
+            std::fs::write(path, out).unwrap();
+        }
+    }
 
     #[cfg(test)]
     mod limit_tests {

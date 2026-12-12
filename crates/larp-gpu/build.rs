@@ -70,6 +70,7 @@ fn version() {
             out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned()).filter(|v| !v.is_empty())
         });
     if let Some(version) = version {
+        let version = version.strip_suffix("+Sunset").unwrap_or(&version);
         println!("cargo:rustc-env=LARP_VERSION={version}");
     }
 }

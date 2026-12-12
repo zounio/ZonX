@@ -19,7 +19,7 @@ pub(super) fn scale(height: u32) -> f32 {
 pub(super) fn paint(s: &Snapshot, height: u32) -> Canvas {
     let k = scale(height) * panels::scale();
     let mut parts: Vec<(String, i32, [u8; 3])> = vec![
-        (format!("{:.0}", s.fps), 600, O_WHITE),
+        (format!("{:.0}", s.fps), 600, O_CYAN),
         ("FPS".into(), 400, O_LABEL),
     ];
     if s.generation.0 > 1 {
@@ -30,7 +30,7 @@ pub(super) fn paint(s: &Snapshot, height: u32) -> Canvas {
         parts.push((format!("{:.1}", s.frame_ms), 600, O_WHITE));
         parts.push(("ms".into(), 400, O_LABEL));
         if s.counted {
-            parts.push(("1%".into(), 400, O_LABEL));
+            parts.push(("1% LOW".into(), 400, O_LABEL));
             parts.push((format!("{:.0}", s.low1_fps), 600, O_WHITE));
         }
     }
@@ -45,7 +45,7 @@ pub(super) fn paint(s: &Snapshot, height: u32) -> Canvas {
             } else if p.1 == 600
                 && parts[i - 1].1 == 400
                 && parts[i - 1].0 != "FG"
-                && parts[i - 1].0 != "1%"
+                && parts[i - 1].0 != "1% LOW"
             {
                 14.0
             } else {

@@ -16,6 +16,9 @@
 //!   With `LARP_MAP_MOUSE=wheel` it stays captured there (no cursor): the wheel
 //!   zooms and the buttons press what they press in play
 
+mod shortcuts;
+pub(crate) fn cancel_shortcuts() { shortcuts::cancel(); }
+
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -2647,6 +2650,7 @@ pub fn handle_window_message(
             MENU_RELEASED.store(false, Ordering::Relaxed);
             MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
             crate::mapmouse::on_focus_lost();
+            shortcuts::cancel();
             clear_menu_mouse();
             set_capture(hwnd, false);
             false
@@ -2657,6 +2661,7 @@ pub fn handle_window_message(
                 MENU_RELEASED.store(false, Ordering::Relaxed);
                 MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
                 crate::mapmouse::on_focus_lost();
+            shortcuts::cancel();
                 clear_menu_mouse();
                 set_capture(hwnd, false);
             } else if CAPTURED.load(Ordering::Relaxed) {
@@ -3468,6 +3473,13 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         0
     };
     let now = Instant::now();
+    // Remove claimed physical inputs before the ordinary key/vehicle mappings run.
+    let mut filtered = [KeyState::default(); 256];
+    let seat = crate::vehicle::seat();
+    let (keys, mb, virtual_pad) = shortcuts::poll(
+        seat,
+        keys, mb, now, &mut filtered, !settings_open && !title_menu && !map_open,
+    );
     let wheel_dir = if captured && !settings_open {
         poll_wheel_dir(now)
     } else {
@@ -3481,9 +3493,7 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         }
     };
 
-    // merge: the seat is read every poll (the fork's F5 / minigame reset and its
-    // seat keys need it; `vehicle::seat` is None until the vehicle read is installed).
-    let seat = crate::vehicle::seat();
+
     // Boats drive with the keyboard too (#1954); only land vehicles remap Space to handbrake.
     let is_driver = matches!(seat, crate::vehicle::Seat::Driver | crate::vehicle::Seat::BoatDriver);
     if PREV_WAS_DRIVER.swap(is_driver, Ordering::Relaxed) && !is_driver {
@@ -3796,7 +3806,7 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         (left_x, left_y) = l;
     }
 
-    PadState {
+    shortcuts::merge(PadState {
         buttons,
         left_trigger,
         right_trigger,
@@ -3804,7 +3814,7 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         left_y,
         right_x: rx,
         right_y: ry,
-    }
+    }, virtual_pad)
 }
 
 #[cfg(test)]

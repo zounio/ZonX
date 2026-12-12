@@ -953,6 +953,9 @@ impl Shader {
         {
             self.flags |= flags::WAVE_OPS;
         }
+        // On an AMD host a pixel program's first-lane reads (those ahead of heap handles among
+        // them) are a driver workaround: the clean-up leaves them (`keep_first_lane`).
+        self.m.set_keep_first_lane(self.pixel && super::keep_first_lane());
         let passes = super::shader_opt() & super::bitcode::opt::MODULE;
         if passes != 0 {
             self.m.optimise(passes);

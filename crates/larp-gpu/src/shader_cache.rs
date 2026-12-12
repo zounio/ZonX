@@ -86,6 +86,9 @@ pub(crate) fn build() -> &'static [u8; 32] {
             // merge: the fork's `heap_first_lane()` is upstream's final
             // `heap_first_lane_enabled()` (same LARP_HEAP_FIRST_LANE switch).
             u8::from(larp_shader::emit::heap_first_lane_enabled()),
+            // Whether the clean-up keeps pixel programs' first-lane reads (its default follows
+            // the heap workaround above, so the environment alone does not say).
+            u8::from(larp_shader::emit::keep_first_lane()),
             u8::from(larp_shader::emit::coherent_views_enabled()),
             u8::from(larp_shader::emit::loop_exit()),
             u8::from(larp_shader::emit::join_edges()),
