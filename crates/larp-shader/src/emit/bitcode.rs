@@ -829,6 +829,36 @@ impl Module {
         }
     }
 
+    /// Extracts the `u32` value of a 32-bit integer constant `v`.
+    pub(crate) fn i32_k(&self, v: V) -> Option<u32> {
+        match v {
+            V::Const(i) => {
+                let (ty, c) = &self.consts[i as usize];
+                match (&self.types[ty.0 as usize], c) {
+                    (TypeDef::Int(32), Const::Int(x)) => Some(*x as u32),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Takes `block`'s terminator, so that it can end otherwise, and makes
+    /// every phi that came from `block` come from `to` (the block that now
+    /// leads where `block` led).
+    pub(crate) fn reroute(&mut self, block: usize, to: usize) -> Option<Term> {
+        for inst in &mut self.insts {
+            if let Op::Phi(inc) = &mut inst.op {
+                for (_, blk) in inc {
+                    if *blk == block {
+                        *blk = to;
+                    }
+                }
+            }
+        }
+        self.blocks[block].term.take()
+    }
+
     pub fn md_str(&mut self, s: &str) -> Md {
         self.mds.push(MdDef::Str(s.into()));
         Md(self.mds.len() as u32 - 1)
@@ -2252,11 +2282,18 @@ impl Module {
                 V::Inst(i) => match &m.insts[i as usize].op {
                     Op::Cast(Cast::Bitcast, inner) => eval_u32(m, *inner),
                     Op::Bin(Bin::And, a, b) => eval_u32(m, *a) & eval_u32(m, *b),
+                    Op::Select(cond, t, f) => {
+                        if (eval_u32(m, *cond) & 1) != 0 { eval_u32(m, *t) } else { eval_u32(m, *f) }
+                    }
                     Op::Cmp(p, a, b) => {
                         let (lhs, rhs) = (eval_u32(m, *a), eval_u32(m, *b));
                         let ok = match *p {
+                            pred::EQ => lhs == rhs,
                             pred::IULT => lhs < rhs,
+                            pred::IULE => lhs <= rhs,
+                            pred::SLE => (lhs as i32) <= (rhs as i32),
                             pred::OLE => f32::from_bits(lhs) <= f32::from_bits(rhs),
+                            pred::ORD => !f32::from_bits(lhs).is_nan() && !f32::from_bits(rhs).is_nan(),
                             other => panic!("eval_i1: unexpected predicate {other}"),
                         };
                         u32::from(ok)

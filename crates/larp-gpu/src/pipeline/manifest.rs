@@ -48,7 +48,7 @@ const RECORD: usize = 32;
 
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging and this switch itself.
-const RUNTIME_ONLY: [&str; 21] = [
+const RUNTIME_ONLY: [&str; 23] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -74,6 +74,9 @@ const RUNTIME_ONLY: [&str; 21] = [
     "LARP_TRAFFIC_DENSITY",
     // The title's render job queue waiting for room (`apps/larp` `phase_queue_room`): no pipeline follows from it.
     "LARP_PHASE_QUEUE_WAIT",
+    // Placed textures' allocator (`crate::texheap`): same textures, same placements; no pipeline follows from them.
+    "LARP_TEXTURE_ALLOC_INFO_CACHE",
+    "LARP_TEXHEAP_FAST_SEARCH",
 ];
 /// Nor do those with these prefixes.
 /// (`LARP_FSR_RR*`: the reflection denoiser runs after the title's passes and changes no pipeline.)

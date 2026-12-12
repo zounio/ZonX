@@ -103,8 +103,8 @@ $env:LARP_FSR_FG_SWAPCHAIN_VERSION = '4.0'  # 2026-12-10: AMD's 4.0 presenter = 
 # Intel XeSS (F10 upscaler; LARP_XESS_FG=2 for its frame generation): put Intel's libxess*.dll and libxell.dll in bin\xess.
 $xess = Join-Path $bin 'xess'
 if (Test-Path -LiteralPath (Join-Path $xess 'libxess.dll')) { $env:LARP_XESS_PATH = $xess }
-# A submission's lists sent in groups as each is prepared (about 0.5 ms earlier on the GPU).
-$env:LARP_SEND_AS_PREPARED = '1'
+# A submission's lists sent in groups as each is prepared (disabled: RGP showed 5.7 ms early-frame GPU starvation gaps on RDNA 4).
+# $env:LARP_SEND_AS_PREPARED = '1'
 # The game's 30 s watchdog fed while one of LARP's own waits is open (never for the game's own hangs).
 $env:LARP_FEED_ON_STALL = '1'
 # Render and recording threads raised to the job pools' priority (the core-reserve half needs a hybrid CPU).
@@ -135,6 +135,8 @@ $env:LARP_MEM_LOG = '1'             # #2073 10s VRAM breakdown + DXGI budget ove
 $env:LARP_CLASSIFY_UINT = '0'       # TEST (character trails, upstream #2908): shadow/raster tile classifiers as before v1.2.0. Trails gone = classifiers are the cause. Remove this line to go back (changes 3 shaders: re-prewarm)
 # v1.2.4 / v1.3.0 opt-in ports:
 # $env:LARP_MESH_EXACT = '1'         # commented out for RDNA 4 (jaxe: caused under-bridge shadow flicker on RX 9070 XT; mainly needed for RX 6000 / gun-shop crashes)
+$env:LARP_MESH_WAVE32 = '1'          # native SM 6.6 [WaveSize(32)] on mesh shaders (lifts RDNA 4 .gs occupancy 74.6% -> 93.2% at >=9/16)
+$env:LARP_COPY_ON_GRAPHICS = '1'     # route host buffer/piece copies onto GRAPHICS queue (eliminates cross-queue SDMA/WDDM fence waits)
 $env:LARP_F16_NATIVE = 'hw-rne'      # native SM 6.2 fptrunc + exact RNE fixup (jaxe port; shader-cache change; can also A/B 'hw')
 $env:LARP_DOF = 'off'                # zero-cost Depth of Field removal (jaxe port; only 23 shaders retranslate)
 $env:LARP_TIMER_RES_US = '500'       # 0.5 ms Windows timer tick via NtSetTimerResolution (jaxe port)
@@ -168,9 +170,8 @@ $env:LARP_RDNA_FLOAT = '0xf'       # 2026-12-10 bench: +1%, no visible change. T
 $env:LARP_ASYNC_COMPUTE = '0'       # 2026-12-10 bench: async compute off, +7-9% fps on RX 9070 XT (the only clear win of the switch sweep)
 $env:LARP_SHARPENING = '0.4'        # 2026-12-10 bench: FSR's own sharpening (was off), +5-7% measured detail, no fps cost. Locks F10's sharpening row; 0..1
 # AMD FSR Ray Regeneration on the reflections (RX 9000 / RDNA 4, bin\fsr\amd_fidelityfx_denoiser_dx12.dll),
-# in place of the game's spatial filter. 'auto' detects RDNA 4 natively via AGS (with adapter-name fallback).
-# Test build: SPLIT=1 keeps the game's own result on the left half of the screen.
-$env:LARP_FSR_RR = 'auto'           # AMD FSR Ray Regeneration on RDNA 4; comment out or set '0' to disable
+# in place of the game's spatial filter. Off by default; set 'auto' or '1' to enable on RDNA 4.
+$env:LARP_FSR_RR = '0'              # opt-in AMD FSR Ray Regeneration on RDNA 4 ('auto' or '1' to enable)
 # $env:LARP_FSR_RR_SPLIT = '1'      # A/B split: left half = game's own reflections, right half = AMD RR
 # $env:LARP_FSR_RR_VIEW = 'noisy'   # the raw input instead (to check what goes in); 'weight' = the blend mask
 # Standard AMD RR defaults (stability bias 1.0, radiance clip std k 50, upsharp 0).
@@ -204,7 +205,7 @@ if ($Ports) {
     $env:LARP_RT_FAST_TRACE = '1'         # GimzzyLarp: RT structures built for faster tracing (top levels, never-refitted bottom levels)
     $env:LARP_RT_STRUCT_CACHE = '1'       # GimzzyLarp: a reloaded RT structure with the same inputs reuses the built one ('verify' to check it)
     $env:LARP_DSTORAGE_PREFETCH_MB = '6144' # GimzzyLarp: 1st run records reads, later runs preload 6 GB of them into the file cache
-    # $env:LARP_ALIAS_SHARE = '1'         # OFF 2026-12-10: the water / grass hue. jaxe: alias pool copies share memory on 16 GB cards too (RX 9070 XT: -650 MB VRAM, -760 MB RAM)
+    $env:LARP_ALIAS_SHARE = '1'           # on by default in larp-gpu (safe with #6026 pooled RT discard->read clear; RX 9070 XT: -650 MB VRAM, -760 MB RAM)
     $env:LARP_STREAM_AUTO = '1'           # jaxe: streaming pool starts at the floor and grows only when full and the card has room
     $env:LARP_STREAM_FLOOR_MB = '3600'    # jaxe's floor for Series X files (2000 left ground and trees missing)
     $env:LARP_LOAD_RESET = '1'            # jaxe: frame reset 5 s after a load (cures post-load shadow/light flicker; one hitch)

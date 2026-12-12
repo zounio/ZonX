@@ -4,7 +4,7 @@ ZonX runs an Xbox Series (GDK, x64) title natively on Windows. The game's own x6
 
 **This repository contains no game files, code or assets.** It is not affiliated with or endorsed by the game's developer or publisher.
 
-Current build: **ZonX 1.3.0 RC 6** (larp v1.3.0 RC 6 merged in). RC 6 is built and unit-tested but not yet tested in game. RC 5 was built and tested on Windows 11 with an AMD RX 9070 and a Ryzen 5 5600X.
+Current build: **ZonX 1.0.3** (includes larp v1.3.0 RC 7). Built, unit-tested and run in game on Windows 11 with an AMD RX 9070 and a Ryzen 5 5600X.
 
 ## What it can do
 
@@ -39,7 +39,7 @@ Current build: **ZonX 1.3.0 RC 6** (larp v1.3.0 RC 6 merged in). RC 6 is built a
 
 ## Performance test: last play log
 
-The most recent play session is checked in as [docs/perf/play-2026-12-11.log](docs/perf/play-2026-12-11.log). Treat it as the reference performance test for this build.
+The most recent play session is checked in as [docs/perf/play-2026-12-11.log](docs/perf/play-2026-12-11.log). Treat it as the reference performance test (recorded on an earlier build).
 
 | | |
 |---|---|
@@ -72,7 +72,7 @@ To produce a comparable run, play the same session length at the same settings a
 
 ## Download
 
-Prebuilt Windows x64 package (no game files): [ZonX 1.3.0 RC 6](https://github.com/zounio/ZonX/releases/tag/v1.3.0-rc.6). Extract it and follow Setup from step 2.
+Prebuilt Windows x64 package (no game files): [ZonX 1.0.3](https://github.com/zounio/ZonX/releases/tag/v1.0.3). Extract it and follow Setup from step 2.
 
 ## Setup
 
