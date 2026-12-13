@@ -49,8 +49,8 @@ if (Test-Path $ini) {
 if ($opt['frame_rate'] -notin '30', '40', '60') {
     throw "${ini}: frame_rate is 30, 40 or 60, not $($opt['frame_rate'])"
 }
-if ($opt['stream_budget'] -notmatch '^(default|[1-9][0-9]{0,6})$') {
-    throw "${ini}: stream_budget is default or a number of MB (as 2000), not $($opt['stream_budget'])"
+if ($opt['stream_budget'] -notmatch '^(default|auto|title|[1-9][0-9]{0,6})$') {
+    throw "${ini}: stream_budget must be default, auto, title or a positive MB count"
 }
 if ($opt['upscaler_scale'] -ne 'default' -and $opt['upscaler_scale'] -notmatch '^(0?\.[0-9]+|1(\.0+)?)$') {
     throw "${ini}: upscaler_scale is default or a number in 0.33..1.0, not $($opt['upscaler_scale'])"
@@ -208,7 +208,6 @@ $env:LARP_ASYNC_COMPUTE = '0'         # RC 3: async compute off (+7-9% fps on an
 # $env:LARP_OPT_FENCE_WAIT = '0'      # the game's fence spin back instead of WaitOnAddress
 # --- v1.3.0 RC 3 (EXPERIMENTAL): defaults from the 2026-12-10 bench on an RX 9070 XT. Each line can be commented out.
 $env:LARP_RDNA_FLOAT = '0xf'          # RDNA float forms incl. the legacy multiply (+1% in the bench; shader-cache change)
-$env:LARP_SHARPENING = '0.4'          # FSR's own sharpening at 0.4 (locks F10's sharpening row; 0..1)
 $env:LARP_DSTORAGE_PRIORITY = '0'     # DirectStorage workers at normal priority (unset = below normal)
 $env:LARP_AUDIO_OFFLOAD = '1'         # Opus decode and convolution reverb on their own threads, off the game's mixer thread
 $env:LARP_WEATHER_VERIFIED = '1'      # upstream 1.3.1's verified weather fix (also F10 > Weather fix); not with LARP_WEATHER_FIX
@@ -251,6 +250,14 @@ $env:LARP_MESH_WAVE32 = '1'
 $env:LARP_COPY_ON_GRAPHICS = '1'
 
 Set-ZonXOptions
+# The original package shipped 6236 for both profiles. It cannot lower
+# either console pool. Let the runtime use the selected adapter's DXGI
+# budget on small cards, preserving the original pool on larger cards.
+if ($opt['stream_budget'] -eq '6236') {
+    $opt['stream_budget'] = 'auto'
+    $env:LARP_STREAM_AUTO = '0'
+    Write-Host 'Stream budget: legacy 6236 MB preset uses hardware sizing below 10 GiB. Select Console to keep the full pool.'
+}
 $logs = Join-Path $here 'logs'
 New-Item -ItemType Directory -Force $env:LARP_CACHE_DIR, $env:LARP_DATA_DIR, $logs | Out-Null
 
@@ -304,6 +311,12 @@ if (-not (Test-Path -LiteralPath $settings)) {
 } elseif (Select-String -LiteralPath $settings -Pattern '^\s*(tree_quality|imposter_quality)\s*=\s*(high|ultra)\s*$' -Quiet) {
     Write-Host 'warning: tree or imposter quality is raised in data\7952987A\settings.ini; trees can vanish while they load. Set both to default (F10).' -ForegroundColor Yellow
 }
+try {
+    $larp = Get-ZonXPlayRuntime $bin
+} catch {
+    Set-Content -LiteralPath (Join-Path $logs 'multiframe.log') -Value $_.Exception.Message -Encoding UTF8
+    throw
+}
 $log = Join-Path $logs 'play.log'
 Set-Location $here
 $args_ = @('run', "`"$title`"", '--execute')
@@ -314,7 +327,7 @@ $args_ += '--'
 if (-not $Intro) { $args_ += '-skipToIIS' }
 Write-Host ''
 Write-Host '  ==============================================' -ForegroundColor Magenta
-Write-Host '     ZonX 1.2' -ForegroundColor Cyan
+Write-Host '     ZonX 1.2.1' -ForegroundColor Cyan
 Write-Host '  ==============================================' -ForegroundColor Magenta
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, stream budget $($opt['stream_budget'])"

@@ -19,6 +19,8 @@ pub(super) enum Store {
     Menu,
     /// `controls.ini`, by its key.
     Controls,
+    /// Choices shared with Launch ZonX.exe.
+    Launcher,
 }
 
 /// A row the layer takes at its next start.
@@ -37,6 +39,23 @@ const ON_OFF: &[(&str, &str)] = &[("1", "menu.choice.on"), ("0", "menu.choice.of
 
 /// Every start option, by its key in `LAYOUT` (`+key`).
 pub(super) const STARTS: &[Start] = &[
+    Start {
+        key: "mfg_mode", store: Store::Launcher, first: None,
+        values: &[("Off", "Off (use Performance)"), ("FSR 4", "FSR 4"), ("FSR 3 MFG", "FSR 3"),
+            ("DLSS MFG", "DLSS (GeForce RTX)"), ("FSR + XeFG", "FSR + Intel XeFG"), ("DLSS + XeFG", "DLSS + Intel XeFG")],
+    },
+    Start {
+        key: "mfg_rate", store: Store::Launcher, first: None,
+        values: &[("2x", "2x"), ("3x", "3x"), ("4x", "4x"), ("5x", "5x"), ("6x", "6x")],
+    },
+    Start {
+        key: "mfg_hud", store: Store::Launcher, first: None,
+        values: &[("Automatic", "menu.choice.auto"), ("On", "menu.choice.on"), ("Off", "menu.choice.off")],
+    },
+    Start {
+        key: "mfg_menu", store: Store::Launcher, first: None,
+        values: &[("Insert", "menu.choice.on"), ("Off", "menu.choice.off")],
+    },
     Start {
         key: "vehicle_auto_center",
         store: Store::Controls,
@@ -283,6 +302,35 @@ fn set_controls_value_at(path: &std::path::Path, key: &str, to: &str) -> std::io
     std::fs::write(path, out.join("\r\n") + "\r\n")
 }
 
+fn launcher_path(s: &State) -> Option<PathBuf> {
+    let data = s.path.parent()?.parent()?;
+    let root = data.parent()?;
+    (data.ends_with("data") && root.join("bin/zonx.ps1").is_file()).then(|| root.join("launcher.ini"))
+}
+
+fn launcher_value<'a>(s: &'a State, key: &str) -> Option<&'a str> {
+    s.menu.launcher.get_or_init(|| {
+        let text = launcher_path(s).and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
+        text.trim_start_matches('\u{feff}').lines().filter_map(|line| {
+            let (k, v) = line.split_once('=')?;
+            let k = k.trim().to_ascii_lowercase();
+            k.starts_with("mfg_").then(|| (k, v.trim().to_owned()))
+        }).collect()
+    }).get(key).map(String::as_str)
+}
+
+pub(super) fn choices(s: &State, i: usize) -> &'static [(&'static str, &'static str)] {
+    let o = &STARTS[i];
+    if o.key == "mfg_rate" {
+        match launcher_value(s, "mfg_mode") {
+            Some("FSR 4") => return &[("2x", "2x"), ("4x", "4x hybrid"), ("6x", "6x hybrid")],
+            Some("FSR + XeFG" | "DLSS + XeFG") => return &o.values[..3],
+            _ => {}
+        }
+    }
+    o.values
+}
+
 /// The index of a start option's value as kept (0, the default, when not kept).
 pub(super) fn current(s: &State, i: usize) -> usize {
     if STARTS[i].key == "graphics_preset" {
@@ -294,6 +342,14 @@ pub(super) fn current(s: &State, i: usize) -> usize {
         return larp_gpu::overlay::perf::size() as usize;
     }
     let kept = match o.store {
+        Store::Launcher => {
+            let Some(v) = launcher_value(s, o.key) else { return 0 };
+            let values = choices(s, i);
+            if o.key == "mfg_rate" {
+                return values.iter().rposition(|(rate, _)| *rate <= v).unwrap_or(0);
+            }
+            return values.iter().position(|(token, _)| token.eq_ignore_ascii_case(v)).unwrap_or(0);
+        }
         Store::Menu => menu::value(s, o.key),
         Store::Controls => controls_value(o.key),
     };
@@ -422,9 +478,23 @@ fn apply_live_start(o: &Start, to: usize, log: bool) {
 /// A start option set to its value `to` and kept.
 pub(super) fn set(s: &mut State, i: usize, to: usize) {
     let o = &STARTS[i];
-    let value = o.values[to].0;
+    let value = choices(s, i)[to].0;
     if o.key != "panel_shown" {
         match o.store {
+            Store::Launcher => {
+                let Some(path) = launcher_path(s) else {
+                    s.menu.note = Some("Open the game with Launch ZonX.exe to save this setting.".into());
+                    return;
+                };
+                if let Err(e) = menu::update_preferences(&path, &[(&o.key.to_ascii_uppercase(), value.to_owned())]) {
+                    tracing::warn!("Could not save multi-frame preferences: {e}");
+                    s.menu.note = Some("Could not save launcher.ini. Check folder permissions.".into());
+                } else {
+                    s.menu.launcher.take();
+                    s.menu.note = Some("Saved. Quit the game and open Launch ZonX.exe to apply.".into());
+                }
+                return;
+            }
             Store::Menu => menu::set_value(s, o.key, (to != default_of(o) && !value.is_empty()).then_some(value)),
             Store::Controls => {
                 // The mouse code's own rows apply at once (after GreedTV92's live F10 Controls fix).

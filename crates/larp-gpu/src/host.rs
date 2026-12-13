@@ -16450,7 +16450,7 @@ impl Meter {
                 std::mem::take(&mut self.headline).figures();
             tracing::info!(
                 "{fps:.1} fps, {ms:.1} ms/frame ({cpu:.1} ms preparing: copies {copy_ms:.1} ms {copy_mb:.1} MB; {gpu:.1} ms \
-                 on the GPU; {back_ms:.1} ms copying back {back_mb:.1} MB), {draws:.0} draws/frame; dropped per frame: \
+                 waiting for the GPU during submission; {back_ms:.1} ms copying back {back_mb:.1} MB), {draws:.0} draws/frame; dropped per frame: \
                  {dropped:.2} without a host pipeline ({making} being made), {indirect:.0} indirect executions; {busy}",
                 making = crate::pipeline::making(),
                 busy = busy_text(busy),
@@ -16892,11 +16892,13 @@ mod meter_tests {
             let hwnd = window();
             let mut meter = Meter::new();
             // Nothing of ours queued for 250 ms of each second's 10
-            // frames, as far as the clock's threads counted: none watches
-            // (no send in this test, so no card's clock), then one of the
-            // two, then both.
-            for queues in [[false, false], [true, false], [false, true], [true, true]] {
+            // frames. Simulate both clock coverage and actual submissions.
+            for (queues, active) in [
+                ([false, false], true), ([true, false], true), ([false, true], true),
+                ([true, true], false), ([true, true], true),
+            ] {
                 let _watched = Watched::new(queues);
+                CARD_CLOCK_ACTIVE.store(active, Ordering::Relaxed);
                 CARD_CLOCK_US[0].fetch_add(250_000, Ordering::Relaxed);
                 second(&mut meter, hwnd, 10, Duration::from_secs(5));
             }
@@ -16909,9 +16911,10 @@ mod meter_tests {
         let [unknown @ .., counted] = &frames[..] else {
             panic!("no frame lines in {lines:#?}")
         };
-        assert_eq!(unknown.len(), 3, "{lines:#?}");
+        assert_eq!(unknown.len(), 4, "{lines:#?}");
         // What the line said before stays as it was, for its readers.
         for frame in &frames {
+            assert!(frame.contains(" waiting for the GPU during submission;"), "{frame}");
             assert!(
                 frame.contains(" draws/frame; dropped per frame: "),
                 "{frame}"

@@ -4478,9 +4478,35 @@ fn holding_span(map: &Buffers, address: u64, end: u64) -> Option<((u64, usize), 
     None
 }
 
-/// The bytes from `base` a buffer view described as `[base, base + width)`
-/// is found by, the view's elements ending at `read_end`: `width`, or the
-/// size of the buffer registered at `base` where the description pads it.
+/// A placed resource can span several allocations after a frame reset.
+/// Only rebase if the complete view fits one GPU-owned allocation, and
+/// the parent has no registered backing of its own.
+fn taken_view(map: &Buffers, base: u64, end: u64, read: u64, read_end: u64) -> bool {
+    base <= read && read < read_end && read_end <= end
+        && (read != base || read_end != end)
+        && holding(map, read, read_end).is_some_and(|key| map[&key].taken)
+}
+
+#[test]
+fn placed_subview_must_fit_one_gpu_owned_buffer() {
+    let mut map = Buffers::new();
+    let start = 0x7_0000;
+    let end = start + 0x6f900;
+    map.insert((start, 1), Entry { end, shadow: None, taken: true, upload: false, object: None });
+    let read = start + 0x5c000;
+    let parent_end = read + 270_000;
+    assert!(taken_view(&map, read, parent_end, read, read + 57_600));
+    assert!(taken_view(&map, start - 16, parent_end, read, end));
+    assert!(!taken_view(&map, read, parent_end, read, end + 1));
+    assert!(!taken_view(&map, read, parent_end, read, read));
+    assert!(!taken_view(&map, read, end - 1, read, end));
+    map.get_mut(&(start, 1)).unwrap().taken = false;
+    assert!(!taken_view(&map, read, parent_end, read, read + 57_600));
+}
+
+/// The address and size for a placed buffer lookup. Prefer the whole
+/// resource, then a view held by one GPU-owned buffer, then the unpadded
+/// allocation when only the alignment bytes extend past it.
 ///
 /// The title describes the placed views of its vertex and index buffers
 /// with the buffer's count x stride rounded up to 16 B
@@ -4495,21 +4521,24 @@ fn holding_span(map: &Buffers, address: u64, end: u64) -> Option<((u64, usize), 
 /// no registered buffer holds `[base, base + width)`, `width` is the
 /// longest buffer at `base` rounded up to 16 B and the view's elements end
 /// inside that buffer, the view is that buffer's.
-pub(crate) fn view_extent(base: u64, width: u64, read_end: u64) -> u64 {
+pub(crate) fn view_extent(base: u64, width: u64, read: u64, read_end: u64) -> (u64, u64) {
     if width == 0 || !width.is_multiple_of(16) {
-        return width;
+        return (base, width);
     }
-    let Some(end) = base.checked_add(width) else { return width };
+    let Some(end) = base.checked_add(width) else { return (base, width) };
     // (A kept answer: a registered buffer holds it.)
     if kept(base, end, |_| ()).is_some() {
-        return width;
+        return (base, width);
     }
     let map = buffers();
     if holding(&map, base, end).is_some() {
-        return width;
+        return (base, width);
+    }
+    if taken_view(&map, base, end, read, read_end) {
+        return (read, read_end - read);
     }
     let Some((_, entry)) = map.range((base, 0)..=(base, usize::MAX)).max_by_key(|(_, e)| e.end) else {
-        return width;
+        return (base, width);
     };
     let len = entry.end - base;
     let padded = len.next_multiple_of(16) == width;
@@ -4523,7 +4552,7 @@ pub(crate) fn view_extent(base: u64, width: u64, read_end: u64) -> u64 {
         drop(map);
         padded::seen(base, len, width, padded, inside, tail_held, chain);
     }
-    if padded && inside { len } else { width }
+    (base, if padded && inside { len } else { width })
 }
 
 /// Diagnostics of [`view_extent`] and of the windows outside buffers in the

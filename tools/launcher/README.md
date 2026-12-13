@@ -1,4 +1,14 @@
-# ZonX 1.2 launcher
+# ZonX 1.2.1 launcher
+
+## Multi-frame
+
+Open **Multi-frame** in the launcher or press **Insert** during play. The sidebar in **F10** opens the same settings. Both menus use the same four entries in `launcher.ini`. After changing them in game, quit and reopen **Launch ZonX.exe**. The in-game restart command reuses the current graphics setup.
+
+The feature starts off. **2×** means one original frame and one generated frame. Higher settings can make movement feel less responsive. FSR 4 at 4× and 6× uses hybrid generation. FSR 4 creates the middle frame and DLSS Enabler fills the others. XeFG profiles use Intel frame generation up to 4×. GPU and driver support determine which modes actually run.
+
+The package uses an isolated copy of the runtime under `bin/multiframe`. Only a profile selected in the launcher uses this directory. The standard path and shader preparation use `bin/ZonX.exe`. The launcher writes the profile to the isolated OptiScaler configuration on each launch. The package includes third-party notices and licenses.
+
+To check a fresh disposable extraction, run `tests/MultiFrame.ps1 -Package <path-to-ZonX>` in a separate PowerShell process. This writes a generated INI and checks the configuration without starting the game.
 
 Open **Launch ZonX.exe** or use `bin\launch.ps1 -Setup`. The two console shortcuts open the same window with the corresponding console selected. Calling the script directly without `-Setup` still supports unattended launches.
 
@@ -6,7 +16,9 @@ Use **Ctrl+F** or the search field to find a setting across all launch pages. Se
 
 A coral dot marks a custom setting. Use **Reset this setting** or Backspace to restore just the selected row. The launcher saves changes immediately in `launcher.ini` beside the executable. **Reset launcher** clears launcher overrides on every page. This leaves options.ini, F10 settings and key bindings intact. Shortcut flags apply to that launch only. Direct PowerShell launches bypass launcher.ini.
 
-**Display** offers all 11 supported output sizes, upscaler selection, internal resolution, sharpening, HDR and exposure. Auto previews the saved value where available. Render size estimates use the selected or saved output. Native displays 100%. For example, 2560×1440 with Quality renders at about 1712×960. Off uses the game's own upscaling.
+**Display** offers 12 output sizes including 2560×1600. Automatic sharpening follows the saved F10 value. Selecting a specific value overrides it at launch. Render size estimates use the selected or saved output. Native displays 100%. For example, 2560×1440 with Quality renders at about 1712×960. Off uses the game's own upscaling.
+
+**Advanced → Stream budget** controls the memory available to streamed textures and geometry. The original 6,236 MB preset now uses the active adapter's Windows memory budget on cards below 10 GiB. On larger cards it keeps the selected console's pool. This works for both console profiles and leaves your files intact. Choose Console to use the full console pool or Auto to enable hardware sizing including dynamic management on larger cards. Direct launches accept `stream_budget = auto`, `title`, `default` or a custom MB count in `options.ini`. The legacy number 6236 has the same behavior on direct launches.
 
 **Performance** offers frame generation, provider, Reflex, texture detail, crowd and traffic density. **HUD & camera** covers HUD position and size, first-person and vehicle FOV, depth of field and dark edges. Hardware and installed libraries determine which features work. Explicit launcher choices can lock their F10 rows for that run. Choose Auto or Automatic to restore the usual game and script behavior.
 

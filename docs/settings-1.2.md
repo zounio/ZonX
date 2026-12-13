@@ -1,4 +1,17 @@
-# ZonX 1.2 settings guide
+# ZonX 1.2.1 settings guide
+
+## Multi-frame
+
+Open **F10 → Multi-frame** or press **Insert**. The launcher has the same controls. After changing them in game, quit and open **Launch ZonX.exe** again to apply them. Leave the feature **Off** to use your usual graphics and performance settings.
+
+| Setting | How to choose |
+| --- | --- |
+| Frame generator | Start with FSR 3 at 2×. Try FSR 4 on supported Radeon cards or DLSS on compatible GeForce RTX cards. XeFG uses Intel frame generation with either upscaler. |
+| Frames shown per game frame | 2× adds one frame between real frames. Higher values can make controls feel slower. FSR 4 at 4× or 6× uses a second generator for some frames. |
+| Keep text and maps clear | Leave this on Auto. Try On if text blurs, or Off if the map flickers. |
+| Insert opens this tab | Turn this off if another action uses Insert. F10 still works. |
+
+This feature is experimental. If the game fails to open, choose **Multi-frame → Off** in the launcher. Your saved standard settings stay in place.
 
 Mouse and keyboard work in F10 with every gameplay input setting. Click a page or setting, scroll with the wheel, and right-click to go back one level. Press **Ctrl+F** to search. Press **F10** again to return to the game with your selected controls.
 

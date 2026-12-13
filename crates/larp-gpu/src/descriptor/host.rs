@@ -2612,8 +2612,8 @@ pub(crate) fn buffer_extent(view: &View) -> Option<(u64, u64)> {
         View::Placed(_, resource, desc) if resource[0] == 1 => {
             let base = u64::from(desc[10]) | u64::from(desc[11]) << 32;
             let width = u64::from(resource[4]) | u64::from(resource[5]) << 32;
-            let read_end = buffer_range(view).map_or(base.saturating_add(width), |(at, len)| at.saturating_add(len));
-            Some((base, crate::shadow::view_extent(base, width, read_end)))
+            let (read, len) = buffer_range(view).unwrap_or((base, width));
+            Some(crate::shadow::view_extent(base, width, read, read.saturating_add(len)))
         }
         _ => None,
     }
@@ -4111,10 +4111,21 @@ pub(super) fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<(Kept
             // to the buffer it pads ([`buffer_extent`]).
             let (address, len) = buffer_extent(view)?;
             let words: &[u32; 10] = desc[..10].try_into().unwrap_or(&[0; 10]);
+            // A GPU-owned subview starts at its first element already.
+            // The host descriptor must not add the title offset twice.
+            let rebased = address != (u64::from(desc[10]) | u64::from(desc[11]) << 32);
             if *unordered {
-                buffer_uav(address, len, uav_desc(words), at)
+                let mut d = uav_desc(words);
+                if rebased {
+                    d.Anonymous.Buffer.FirstElement = 0;
+                }
+                buffer_uav(address, len, d, at)
             } else {
-                buffer_srv(address, len, srv_desc(words), at)
+                let mut d = srv_desc(words);
+                if rebased {
+                    d.Anonymous.Buffer.FirstElement = 0;
+                }
+                buffer_srv(address, len, d, at)
             }
         }
     }

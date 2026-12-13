@@ -8734,9 +8734,12 @@ mod tests {
     }
 
     #[test]
-    fn with_host_signature_returns_none_without_host_device() {
-        assert!(!has_host_signature(0, 16));
-        assert!(with_host_signature(0, 16, |_| ()).is_none());
+    fn with_host_signature_tracks_device_availability() {
+        // Looking up a signature initializes the device on supported hosts.
+        // A draw signature has one 16-byte D3D12_DRAW_ARGUMENTS entry.
+        let available = crate::host::host().is_some();
+        assert_eq!(has_host_signature(0, 16), available);
+        assert_eq!(with_host_signature(0, 16, |_| ()), available.then_some(()));
     }
 }
 

@@ -810,10 +810,16 @@ fn said_declined() {
     }
 }
 
+static ENDING: AtomicBool = AtomicBool::new(false);
+
+/// Output devices can be released normally as soon as shutdown starts.
+pub fn ending() -> bool {
+    ENDING.load(Ordering::SeqCst)
+}
+
 /// Suspends the title as the console does when it ends it, runs `then`
 /// (once), then ends the process. Returns at once; later calls do nothing.
 pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
-    static ENDING: AtomicBool = AtomicBool::new(false);
     if ENDING.swap(true, Ordering::SeqCst) {
         return;
     }

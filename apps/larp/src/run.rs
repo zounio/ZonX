@@ -239,7 +239,7 @@ pub fn run(
     crate::hooks::fence_wait(&hash, image.base());
     crate::hooks::audio_mix_unlock(&hash, image.base());
     crate::hooks::capacities(&hash, image.base());
-    crate::hooks::range_allocator(&hash, image.base());
+    let allocator_locked = crate::hooks::range_allocator(&hash, image.base());
     // The weather season following the story chapters (LARP_WEATHER=chapters, opt-in).
     crate::weather_chapters::install_if_asked(&hash, image.base(), image.info().size_of_image as usize);
     crate::pieces::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
@@ -297,7 +297,13 @@ pub fn run(
     // SAFETY: the title image is mapped and its code has not started yet.
     unsafe {
         larp_hle::graphnodes::install(&hash, image.base());
-        larp_hle::rangelock::install(&hash, image.base());
+        // Both installers handle the same call. Keep the validated fallback
+        // available only when the primary installer did not take ownership.
+        if !allocator_locked {
+            larp_hle::rangelock::install(&hash, image.base());
+        } else if std::env::var("LARP_RANGE_LOCK").is_ok_and(|v| matches!(v.trim(), "1" | "report")) {
+            tracing::info!("range lock: active via range allocator, separate reporting hook skipped");
+        }
     }
     crate::weather::install(&hash, image.base())?;
     if larp_game::hooks::hooks(&hash).is_some() {

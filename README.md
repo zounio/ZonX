@@ -4,7 +4,7 @@ ZonX runs an Xbox Series (GDK, x64) title natively on Windows. The game's own x6
 
 **This repository contains no game files, code or assets.** It is not affiliated with or endorsed by the game's developer or publisher.
 
-**ZonX 1.2** lets controller players use the mouse and keyboard in F10. Startup progress shows pipeline compilation and cache loading in the same style as the performance HUD. See the [F10 settings guide](docs/settings-1.2.md).
+**ZonX 1.2.1** adds an optional Multi-frame page to the launcher and F10. Press **Insert** to open it directly. The new page saves your choices for the next launch. See the [F10 settings guide](docs/settings-1.2.md).
 
 ## Community and support
 

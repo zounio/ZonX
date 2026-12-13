@@ -168,6 +168,9 @@ unsafe extern "C" fn audio_output_mode(regs: *mut larp_loader::callhook::Regs) {
     // SAFETY: the thunk passes its saved registers.
     let on = unsafe { (*regs).rdx } & 0xFF != 0;
     let was = AUDIO_NO_OUTPUT.swap(on, Ordering::Relaxed);
+    if larp_hle::modules::lifecycle::ending() {
+        return;
+    }
     if on && !was {
         tracing::warn!(
             "audio: the title found no audio output it could use and runs without sound (it may stay silent until the playback device changes or the game restarts)"
@@ -790,11 +793,12 @@ unsafe extern "system" fn slot_ensure_locked(this: usize, size: u32, slot: usize
 /// building the relay, the copy of the displaced prologue and the jump back,
 /// so no page is written executable and writable at once and no hand-written
 /// trampoline is needed.
-pub fn range_allocator(blake3_hex: &str, base: usize) {
+/// Returns whether this installer owns the slot ensure lock.
+pub fn range_allocator(blake3_hex: &str, base: usize) -> bool {
     const WITHOUT: &str = "#395's hang and its -1 crash are not fixed";
     let Some(r) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.range_allocator.as_ref()) else {
         tracing::warn!("hook: none for this build (range allocator): {WITHOUT}");
-        return;
+        return false;
     };
     for (slot, rva) in RANGE_GLOBALS.iter().zip([r.capacity, r.watermark, r.head_a, r.head_b]) {
         slot.store(base + rva, Ordering::Relaxed);
@@ -806,7 +810,7 @@ pub fn range_allocator(blake3_hex: &str, base: usize) {
     // SAFETY: the table is for this exact image (its hash), mapped at `base`;
     // the entry bytes are whole instructions with no rip-relative operand and
     // no branch into them, and no title code runs yet.
-    match unsafe {
+    let installed = unsafe {
         larp_loader::detour(
             base + f.rva,
             f.entry,
@@ -814,7 +818,8 @@ pub fn range_allocator(blake3_hex: &str, base: usize) {
             slot_ensure_locked as *const () as usize,
             &SLOT_ENSURE_ORIGINAL,
         )
-    } {
+    };
+    match &installed {
         Ok(()) => tracing::info!(
             site = format_args!("{:#x}", f.rva),
             "hook: range allocator's slot ensure runs under the allocator's lock (the race between workers is gone)"
@@ -836,6 +841,7 @@ pub fn range_allocator(blake3_hex: &str, base: usize) {
             p.rva
         ),
     }
+    installed.is_ok()
 }
 
 #[cfg(test)]

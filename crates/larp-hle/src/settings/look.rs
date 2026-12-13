@@ -244,6 +244,12 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         ],
     ),
     (
+        "look.tab.multiframe",
+        &[
+            ("look.section.smoother", &["+mfg_mode", "+mfg_rate", "+mfg_hud", "+mfg_menu"]),
+        ],
+    ),
+    (
         "look.tab.controls",
         &[
             ("look.section.mouse", &["+sensitivity", "+invert_y", "+wheel_invert"]),
@@ -517,6 +523,19 @@ fn tabs(s: &State) -> Vec<Tab> {
     catalogue(s, crate::world::enabled())
 }
 
+pub(super) fn focus_multiframe(s: &mut State) -> bool {
+    let pages = tabs(s);
+    let Some(tab) = pages.iter().position(|t| t.name == "look.tab.multiframe") else { return false };
+    let look = &mut s.menu.look;
+    if look.tab == tab && look.in_category { return false; }
+    look.reset_nav();
+    look.tab = tab;
+    look.row.resize(pages.len(), 0);
+    look.in_category = true;
+    s.menu.note = None;
+    true
+}
+
 fn catalogue(s: &State, cheats: bool) -> Vec<Tab> {
     let find = |key: &str| s.opts.iter().position(|o| o.def.key == key);
     let mut placed = vec![false; s.opts.len()];
@@ -708,7 +727,7 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
             let now = super::extra::asked().or(super::extra::heap().flatten());
             Some((super::extra::HEAPS.len(), super::extra::HEAPS.iter().position(|&mb| Some(mb) == now).unwrap_or(0)))
         }
-        Item::Start(i) if !super::extra::fixed(i) => Some((super::extra::STARTS[i].values.len(), super::extra::current(s, i))),
+        Item::Start(i) if !super::extra::fixed(i) => Some((super::extra::choices(s, i).len(), super::extra::current(s, i))),
         Item::See => Some((menu::SEES.len(), menu::SEES.iter().position(|&v| v == menu::see(s)).unwrap_or(0))),
         Item::Console if !menu::console_fixed() => Some((2, usize::from(menu::series_s(s)))),
         Item::KeyboardDriving => Some((2, usize::from(mouse::keyboard_driving_wanted()))),
@@ -923,7 +942,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 s.menu.note = Some(t("look.start.fixed").to_owned());
             }
             Some(&Item::Start(i)) => {
-                let n = super::extra::STARTS[i].values.len();
+                let n = super::extra::choices(s, i).len();
                 let now = super::extra::current(s, i);
                 let default = super::extra::default_of(&super::extra::STARTS[i]);
                 let to = if act & RESET != 0 { default } else if back { (now + n - 1) % n } else { (now + 1) % n };
@@ -1202,12 +1221,12 @@ fn view(s: &State) -> View {
                 let o = &super::extra::STARTS[i];
                 let at = super::extra::current(s, i);
                 let fixed = super::extra::fixed(i);
-                let values: Vec<String> = o.values.iter().map(|v| super::extra::name(v.1).to_owned()).collect();
+                let values: Vec<String> = super::extra::choices(s, i).iter().map(|v| super::extra::name(v.1).to_owned()).collect();
                 let off_on = o.values.len() == 2 && o.values.iter().all(|v| v.1.starts_with("menu.choice.o"));
                 Line {
                     label: t(&format!("look.start.{}.label", o.key)).to_owned(),
                     value: values[at].clone(),
-                    control: if off_on { Control::Switch(o.values[at].0 == "1") } else { Control::Choice },
+                    control: if off_on { Control::Switch(o.values[at].1 == "menu.choice.on") } else { Control::Choice },
                     values,
                     dim: fixed,
                     pending: false,
@@ -1358,13 +1377,16 @@ fn view(s: &State) -> View {
             } else {
                 vec![t("look.console.next").to_owned()]
             };
+            if o.store == super::extra::Store::Launcher {
+                notes = vec!["Quit and reopen through Launch ZonX.exe to apply.".to_owned()];
+            }
             if super::extra::fixed(i) {
                 notes.push(larp_core::i18n::format("look.start.fixed_by", &[&o.first.unwrap_or("")]));
             }
             (
                 t(&format!("look.start.{}.label", o.key)).to_owned(),
                 t(&format!("look.start.{}.about", o.key)).to_owned(),
-                o.values.iter().enumerate().map(|(j, v)| (super::extra::name(v.1).to_owned(), j == at)).collect(),
+                super::extra::choices(s, i).iter().enumerate().map(|(j, v)| (super::extra::name(v.1).to_owned(), j == at)).collect(),
                 notes,
             )
         }
@@ -1477,7 +1499,19 @@ fn view(s: &State) -> View {
             };
             (group.map(|k| upper(t(k), chinese)), upper(t(page.name), chinese))
         }).collect(),
-        sections: tabs[tab].sections.iter().map(|s| t(s.title).to_owned()).collect(),
+        sections: tabs[tab].sections.iter().map(|section| {
+            if section.title == "look.section.smoother" {
+                let i = super::extra::start("mfg_mode").unwrap();
+                if super::extra::current(s, i) != 0 {
+                    let rate = super::extra::start("mfg_rate").unwrap();
+                    let token = super::extra::choices(s, rate)[super::extra::current(s, rate)].0;
+                    let extra = token.as_bytes()[0] - b'1';
+                    let noun = if extra == 1 { "frame" } else { "frames" };
+                    return format!("Next launch   /   1 game frame + {extra} generated {noun}");
+                }
+            }
+            t(section.title).to_owned()
+        }).collect(),
         section,
         first_row,
         tab,
@@ -3071,6 +3105,34 @@ mod tests {
     }
 
     #[test]
+    fn multiframe_tab_shares_launcher_choices_and_limits_rates() {
+        let mut s = preview_state();
+        let dir = std::env::temp_dir().join(format!("zonx-mfg-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::write(dir.join("bin/zonx.ps1"), "").unwrap();
+        let ini = dir.join("launcher.ini");
+        std::fs::write(&ini, "RESOLUTION=2560x1600\nMFG_MODE=FSR 4\nMFG_RATE=5x\n").unwrap();
+        s.path = dir.join("data/7952987A/settings.ini");
+        assert!(focus_multiframe(&mut s));
+        let v = view(&s);
+        assert_eq!(v.lines.len(), 4);
+        assert_eq!(v.lines[1].value, "4x hybrid");
+        assert_eq!(v.lines[1].values.len(), 3);
+        act_on(&mut s, DOWN);
+        act_on(&mut s, RIGHT);
+        assert_eq!(view(&s).lines[1].value, "6x hybrid");
+        act_on(&mut s, UP);
+        act_on(&mut s, RIGHT);
+        let text = std::fs::read_to_string(&ini).unwrap();
+        assert!(text.contains("RESOLUTION=2560x1600") && text.contains("MFG_MODE=FSR 3 MFG") && text.contains("MFG_RATE=6x"));
+        assert_eq!(view(&s).lines[1].values.len(), 5);
+        std::fs::remove_file(ini).unwrap();
+        std::fs::remove_file(dir.join("bin/zonx.ps1")).unwrap();
+        std::fs::remove_dir(dir.join("bin")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn every_visible_setting_has_explanatory_help() {
         let mut s = preview_state();
         let pages = tabs(&s);
@@ -3444,6 +3506,9 @@ mod tests {
         let mut s = preview_state();
         let pages = tabs(&s);
         s.menu.look.row = vec![0; pages.len()];
+        if let Ok(mode) = std::env::var("ZONX_MFG_PREVIEW") {
+            s.menu.launcher.set(HashMap::from([("mfg_mode".to_owned(), mode), ("mfg_rate".to_owned(), "4x".to_owned())])).unwrap();
+        }
         if let Ok(page) = std::env::var("LARP_SHOT_PAGE") {
             s.menu.look.tab = pages.iter().position(|tab| tab.name == page).expect("unknown preview page");
         }

@@ -274,7 +274,14 @@ fn monitor_size() -> Option<(u32, u32)> {
             }
             (mode.dmPelsWidth, mode.dmPelsHeight)
         };
-        let size = (1280..3840).contains(&w).then_some((w, h));
+        let size = (1280..3840).contains(&w).then_some((w, h)).filter(|&dims| {
+            let supported = SETTINGS.iter().any(|s| matches!(s.target, Target::OutputSize { .. })
+                && s.choices.iter().any(|c| size_of(c.value) == dims));
+            if !supported {
+                tracing::warn!("settings: monitor size {w}x{h} is unsupported, keeping the configured output and render scale");
+            }
+            supported
+        });
         tracing::info!(?size, width = w, height = h, "settings: LARP_MATCH_MONITOR asks for the monitor's size");
         size
     })
@@ -1465,6 +1472,7 @@ mod tests {
                 .map(|idx| size_of(res.choices[idx].value))
         };
         assert_eq!(parsed_dims("2560x1440"), Some((2560, 1440)));
+        assert_eq!(parsed_dims("2560x1600"), Some((2560, 1600)));
         assert_eq!(parsed_dims("1440p"), Some((2560, 1440)));
         assert_eq!(parsed_dims("1080P"), Some((1920, 1080)));
         assert_eq!(parsed_dims("936p"), Some((1664, 936)));

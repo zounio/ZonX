@@ -224,6 +224,7 @@ struct Rebind {
 
 #[derive(Default)]
 pub(super) struct Menu {
+    pub(super) launcher: std::sync::OnceLock<std::collections::HashMap<String, String>>,
     open: bool,
     page: usize,
     /// Per page: the option the cursor is on and the first one shown.
@@ -509,6 +510,13 @@ fn post_close_step(
 /// stick/trigger drift), and `raw_vks` (currently held keyboard virtual keys).
 /// Returns true if the title is to get no input from this poll.
 pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
+    // Insert shares F10's key repeat and post-close input suppression.
+    static INSERT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let held = if raw_vks.contains(&0x2d)
+        && *INSERT.get_or_init(|| std::env::var("ZONX_UI_MFG_MENU").as_deref() == Ok("insert"))
+    {
+        held | TOGGLE
+    } else { held };
     // merge: the fork's lock-free fast path (e85d4b39, cut lock contention)
     // kept over upstream's targeted swallow (#1254/#1315): with the menu
     // closed, no post-close swallow or post-dialog wait pending and neither
@@ -665,6 +673,13 @@ fn input_locked(s: &mut State, held: u32, pad_buttons: u32, raw_vks: &[u8]) -> b
         }
     }
     if pressed & TOGGLE != 0 {
+        let shortcut = raw_vks.contains(&0x2d) && !raw_vks.contains(&0x79) && !classic(s);
+        if shortcut && super::look::focus_multiframe(s) && s.menu.open {
+            clear_mouse_queue();
+            invalidate_mouse_layout();
+            show(s);
+            return true;
+        }
         if s.menu.open {
             close(s);
         } else {
@@ -1274,7 +1289,7 @@ fn launcher_choice(opt: &super::Opt) -> Option<(&'static str, String)> {
     Some((key, value))
 }
 
-fn update_preferences(path: &std::path::Path, changes: &[(&str, String)]) -> std::io::Result<()> {
+pub(super) fn update_preferences(path: &std::path::Path, changes: &[(&str, String)]) -> std::io::Result<()> {
     let old = match std::fs::read_to_string(path) {
         Ok(v) => v,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -1915,8 +1930,12 @@ pub fn reset_frame(why: &'static str) {
 mod tests {
     use super::*;
 
+    // Both tests change the process-wide QUEUED flag and clear it at exit.
+    static LIVE_SETTINGS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn launcher_overrides_require_live_support_and_save_the_selected_value() {
+        let _guard = LIVE_SETTINGS.lock().unwrap();
         for (key, value, live, unlocked) in [
             ("frame_rate", 60., true, true), ("frame_rate", 60., false, false),
             ("frame_rate", 87., true, false), ("weather_fix", 1., true, false),
@@ -2034,6 +2053,7 @@ mod tests {
 
     #[test]
     fn change_many_live_state_matches_change_semantics_and_requeues_default_taa() {
+        let _guard = LIVE_SETTINGS.lock().unwrap();
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()

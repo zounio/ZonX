@@ -2149,6 +2149,12 @@ mod tests {
         assert_eq!(auto_8g.from, BUDGET_AUTO);
         assert_eq!(auto_8g.floored, None);
 
+        // Live DXGI limits from the 8 GiB desktop and laptop reports.
+        for (physical, budget, expected) in [(8133, 7365, 2455), (7956, 7188, 2396)] {
+            let pool = chosen_budget(StreamBudget::Auto, budget * MIB, physical * MIB);
+            assert_eq!(pool.bytes, expected * MIB);
+        }
+
         let auto_exact = chosen_budget(StreamBudget::Auto, 4608 * MIB, 6 * GIB);
         assert_eq!(auto_exact.bytes, AUTO_LEAST);
         assert_eq!(auto_exact.from, BUDGET_AUTO);
