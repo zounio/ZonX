@@ -6,6 +6,10 @@ ZonX runs an Xbox Series (GDK, x64) title natively on Windows. The game's own x6
 
 **ZonX 1.2** lets controller players use the mouse and keyboard in F10. Startup progress shows pipeline compilation and cache loading in the same style as the performance HUD. See the [F10 settings guide](docs/settings-1.2.md).
 
+## Community and support
+
+[Join ZonX on Fluxer](https://fluxer.gg/hRSpzJ4s) to discuss settings in `#discussion` or get help in `#troubleshooting`. Report bugs in `#error-reports` and share `logs\play.log` in `#play-logs`. Remove personal information and tokens before uploading logs.
+
 ## What it can do
 
 **Rendering**
