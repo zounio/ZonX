@@ -1,4 +1,5 @@
 //! Sunset settings. Up and Down browse the category sidebar or the active list.
+//! Page keys or controller shoulders jump between sections.
 //! Confirm enters a category. Back returns to the sidebar, then closes the menu.
 //! GDI paints a centered 16:9 panel only when state changes. The classic renderer
 //! remains available if painting fails or the user explicitly selects it.
@@ -12,7 +13,7 @@ use larp_game::settings::{Page, When};
 use crate::modules::gameinput::mouse;
 
 use super::State;
-use super::menu::{self, BACK, CONFIRM, DOWN, LEFT, RESET, RESET_ALL, RIGHT, UP};
+use super::menu::{self, BACK, CONFIRM, DOWN, LEFT, NEXT_PAGE, PREV_PAGE, RESET, RESET_ALL, RIGHT, UP};
 
 /// Where the cursor is in the new look.
 #[derive(Default)]
@@ -83,13 +84,28 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         &[
             (
                 "look.section.output",
-                &["*console", "+display_mode", "resolution", "frame_rate", "sync_interval", "+stretch"],
+                &["+display_mode", "resolution", "frame_rate", "sync_interval", "+stretch"],
             ),
             ("look.section.image", &["gamma", "exposure"]),
             ("look.section.hdr", &["hdr", "hdr_paper_white", "hdr_peak_nits"]),
             ("look.section.effects", &["vignette", "film_grain", "lens_flares", "depth_of_field", "dark_edges"]),
-            ("look.section.language", &["language"]),
-            ("look.section.menu", &["*style", "*see", "*text", "*export", "*import", "*restart", "*factory_reset"]),
+            ("look.section.blur", &["motion_blur", "motion_blur_limit", "motion_blur_scale"]),
+        ],
+    ),
+    (
+        "look.tab.graphics",
+        &[
+            ("look.section.detail", &["+graphics_preset", "texture_detail", "taa"]),
+            ("look.section.upscaler", &["upscaler", "scaling_mode", "upscaler_mode", "upscaler_sharpening"]),
+            ("look.section.population", &["crowd_density", "traffic_density", "weather_fix"]),
+        ],
+    ),
+    (
+        "look.tab.performance",
+        &[
+            ("look.section.generation", &["frame_generation", "frame_generator", "+fg_backend", "+mfg_unlocker"]),
+            ("look.section.latency", &["reflex", "antilag2"]),
+            ("look.section.memory", &["+stream_budget", "+card_budget", "*heap", "nvapi_cvv"]),
         ],
     ),
     (
@@ -110,43 +126,29 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.indicators", &["hud_placement", "hud_scale", "+advisor"]),
             (
                 "look.section.panels",
-                &["+panel_shown", "+perf_overlay", "+panel_corner", "+panel_scale", "+panel_opacity", "+panel_color"],
+                &["+panel_shown", "+perf_overlay", "+panel_corner", "+panel_scale", "+panel_opacity", "+panel_color", "+panel_small_detail"],
             ),
-            ("look.section.panel_small", &["+panel_small_detail"]),
         ],
     ),
     (
-        "look.tab.memory",
-        &[("look.section.memory", &["+stream_budget", "+card_budget", "*heap", "nvapi_cvv"])],
-    ),
-    (
-        "look.tab.upscaling",
+        "look.tab.cheats",
         &[
-            ("look.section.upscaler", &["upscaler", "scaling_mode", "upscaler_mode", "upscaler_sharpening"]),
-            ("look.section.detail", &["taa", "texture_detail", "+graphics_preset"]),
-        ],
-    ),
-    (
-        "look.tab.frames",
-        &[
-            ("look.section.generation", &["frame_generation", "frame_generator", "+fg_backend"]),
-            ("look.section.compat", &["+mfg_unlocker"]),
-            ("look.section.latency", &["reflex", "antilag2"]),
-            ("look.section.blur", &["motion_blur", "motion_blur_limit", "motion_blur_scale"]),
-        ],
-    ),
-    (
-        "look.tab.world",
-        &[
-            ("look.section.detail", &["crowd_density", "traffic_density"]),
-            ("look.section.weather", &["weather", "weather_frozen", "weather_fix"]),
+            ("look.section.weather", &["weather", "weather_frozen"]),
             ("look.section.clock", &["clock", "clock_paused", "time_scale"]),
+            ("look.section.player", &["player", "invincible", "infinite_stamina", "no_ragdoll", "infinite_ammo"]),
+            ("setting.wanted.label", &["wanted", "never_wanted"]),
+            ("look.section.vehicle", &["vehicle", "vehicle_invincible", "bulletproof_tyres", "seatbelt"]),
             (
                 "look.section.spawn",
                 &["spawn_cars", "spawn_bikes", "spawn_boats", "spawn_aircraft", "spawn_utility", "spawn_emergency", "spawn_other"],
             ),
-            ("look.section.vehicle", &["vehicle", "vehicle_invincible", "bulletproof_tyres", "seatbelt"]),
-            ("look.section.player", &["player", "invincible", "no_ragdoll", "infinite_ammo", "infinite_stamina", "wanted", "never_wanted"]),
+        ],
+    ),
+    (
+        "look.tab.system",
+        &[
+            ("look.section.menu", &["*console", "language", "*style", "*text", "*see"]),
+            ("look.section.files", &["*export", "*import", "*restart", "*factory_reset"]),
         ],
     ),
 ];
@@ -156,7 +158,6 @@ const UNTESTED_LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     (
         "look.tab.quality",
         &[
-            ("look.section.presets", &["+graphics_preset"]),
             (
                 "look.section.cpu_world",
                 &[
@@ -372,21 +373,22 @@ fn push_layout_item(
         return idx.map(Item::Start);
     }
     debug_assert!(!k.starts_with('*'), "unknown marker {k}");
-    // The fork's World options sit in the Picture layout while the world page is on.
-    let o = find(k).filter(|&o| match (page, s.opts[o].def.page) {
-        (Page::Picture, Page::World) => crate::world::enabled(),
-        (want, is) => want == is,
-    })?;
+    let o = find(k).filter(|&o| s.opts[o].def.page == page)?;
     placed[o] = true;
     Some(Item::Opt(o))
 }
 
 /// The tabs with the options there are, every option in one of them.
 fn tabs(s: &State) -> Vec<Tab> {
+    catalogue(s, crate::world::enabled())
+}
+
+fn catalogue(s: &State, cheats: bool) -> Vec<Tab> {
     let find = |key: &str| s.opts.iter().position(|o| o.def.key == key);
     let mut placed = vec![false; s.opts.len()];
     let mut tabs: Vec<Tab> = LAYOUT
         .iter()
+        .filter(|(name, _)| cheats || *name != "look.tab.cheats")
         .map(|(name, sections)| Tab {
             name,
             sections: sections
@@ -395,7 +397,10 @@ fn tabs(s: &State) -> Vec<Tab> {
                     title,
                     items: keys
                         .iter()
-                        .filter_map(|&k| push_layout_item(k, Page::Picture, s, &find, &mut placed))
+                        .filter_map(|&k| {
+                            let page = if *name == "look.tab.cheats" { Page::World } else { Page::Picture };
+                            push_layout_item(k, page, s, &find, &mut placed)
+                        })
                         .collect(),
                 })
                 .collect(),
@@ -407,6 +412,14 @@ fn tabs(s: &State) -> Vec<Tab> {
         .map(Item::Opt)
         .collect();
     tabs[0].sections.push(Section { title: "look.section.other", items: other });
+
+    if let Some(tab) = tabs.iter_mut().find(|tab| tab.name == "look.tab.cheats") {
+        let items = s.opts.iter().enumerate()
+            .filter(|(i, opt)| !placed[*i] && opt.def.page == Page::World)
+            .map(|(i, _)| Item::Opt(i))
+            .collect();
+        tab.sections.push(Section { title: "look.section.other", items });
+    }
 
     let untested_start = tabs.len();
     for (name, sections) in UNTESTED_LAYOUT {
@@ -443,6 +456,20 @@ fn tabs(s: &State) -> Vec<Tab> {
     }
     tabs.retain(|t| !t.sections.is_empty());
     tabs
+}
+
+impl Tab {
+    fn section_at(&self, row: usize) -> usize {
+        let mut end = 0;
+        self.sections.iter().position(|section| {
+            end += section.items.len();
+            row < end
+        }).unwrap_or(0)
+    }
+
+    fn first_row(&self, section: usize) -> usize {
+        self.sections[..section].iter().map(|s| s.items.len()).sum()
+    }
 }
 
 fn rows(tab: &Tab) -> Vec<Item> {
@@ -560,6 +587,15 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         } else if act & BACK != 0 {
             s.menu.look.choosing = None;
         }
+        return;
+    }
+    // Jump to a section without cycling a value or triggering a one-shot action.
+    if act & (PREV_PAGE | NEXT_PAGE) != 0 {
+        let page = &tabs[tab];
+        let count = page.sections.len();
+        let delta = if act & PREV_PAGE != 0 { count - 1 } else { 1 };
+        s.menu.look.row[tab] = page.first_row((page.section_at(at) + delta) % count);
+        s.menu.look.in_category = true;
         return;
     }
     // The sidebar previews categories without editing their values.
@@ -717,9 +753,13 @@ enum Control {
 
 /// A line of the list as it is laid out.
 #[derive(Clone)]
-enum Line {
-    Heading(String),
-    Row { label: String, value: String, values: Vec<String>, control: Control, dim: bool, pending: bool },
+struct Line {
+    label: String,
+    value: String,
+    values: Vec<String>,
+    control: Control,
+    dim: bool,
+    pending: bool,
 }
 
 /// What the picture shows, read from the state under its lock, so that the
@@ -731,7 +771,10 @@ struct View {
     timing: Option<&'static str>,
     chinese: bool,
     title: String,
-    tabs: Vec<String>,
+    tabs: Vec<(Option<String>, String)>,
+    sections: Vec<String>,
+    section: usize,
+    first_row: usize,
     tab: usize,
     lines: Vec<Line>,
     picked: usize,
@@ -821,160 +864,159 @@ fn view(s: &State) -> View {
     let style_words = [t("look.menu_style.new").to_owned(), t("look.menu_style.classic").to_owned()];
     let console_words = [console_name(false).to_owned(), console_name(true).to_owned()];
     let mut lines = Vec::new();
-    let mut picked = 0;
-    let mut n = 0;
-    let mut pending_any = false;
-    for section in &tabs[tab].sections {
-        lines.push(Line::Heading(upper(t(section.title), chinese)));
-        for item in &section.items {
-            if n == at {
-                picked = lines.len();
-            }
-            n += 1;
-            lines.push(match *item {
-                Item::Style => Line::Row {
-                    label: t("look.menu_style.label").to_owned(),
-                    value: style_words[usize::from(menu::classic(s))].clone(),
-                    values: style_words.to_vec(),
-                    control: Control::Choice,
-                    dim: false,
-                    pending: false,
-                },
-                Item::Export => Line::Row {
-                    label: t("look.share.export.label").to_owned(),
-                    value: t("look.share.export.value").to_owned(),
-                    values: vec![t("look.share.export.value").to_owned()],
-                    control: Control::Choice,
-                    dim: false,
-                    pending: false,
-                },
-                Item::Import => Line::Row {
-                    label: t("look.share.import.label").to_owned(),
-                    value: t("look.share.import.value").to_owned(),
-                    values: vec![t("look.share.import.value").to_owned()],
-                    control: Control::Choice,
-                    dim: false,
-                    pending: false,
-                },
-                Item::Restart => Line::Row {
-                    label: t("look.restart.label").to_owned(),
-                    value: t("look.restart.value").to_owned(),
-                    values: vec![t("look.restart.value").to_owned()],
-                    control: Control::Choice,
-                    dim: false,
-                    pending: false,
-                },
-                Item::FactoryReset => Line::Row {
-                    label: t("look.factory_reset.label").to_owned(),
-                    value: t("look.factory_reset.value").to_owned(),
-                    values: vec![t("look.factory_reset.value").to_owned()],
-                    control: Control::Choice,
-                    dim: false,
-                    pending: false,
-                },
-                Item::KeyboardDriving => {
-                    let on = mouse::keyboard_driving_wanted();
-                    let pending = on != crate::vehicle::keyboard_driving();
-                    pending_any |= pending;
-                    Line::Row {
-                        label: t("controls.keyboard_driving.label").to_owned(),
-                        value: t(if on { "menu.choice.on" } else { "menu.choice.off" }).to_owned(),
-                        values: vec![t("menu.choice.off").to_owned(), t("menu.choice.on").to_owned()],
-                        control: Control::Switch(on),
-                        dim: false,
-                        pending,
-                    }
-                }
-                Item::Text => Line::Row {
-                    label: t("look.text.label").to_owned(),
-                    value: t(text_size(s).1).to_owned(),
-                    values: TEXTS.iter().map(|x| t(x.1).to_owned()).collect(),
-                    control: Control::Choice,
-                    dim: false,
-                    pending: false,
-                },
-                Item::Heap => {
-                    let read = super::extra::heap();
-                    let pending = super::extra::asked().is_some_and(|a| Some(Some(a)) != read);
-                    pending_any |= pending;
-                    let shown = super::extra::asked().map(Some).or(read);
-                    Line::Row {
-                        label: t("look.heap.label").to_owned(),
-                        value: shown.map_or_else(|| t("look.heap.unknown").to_owned(), heap_name),
-                        values: super::extra::HEAPS.iter().map(|&mb| heap_name(Some(mb))).collect(),
-                        control: Control::Choice,
-                        dim: read.is_none(),
-                        pending,
-                    }
-                }
-                Item::Start(i) => {
-                    let o = &super::extra::STARTS[i];
-                    let at = super::extra::current(s, i);
-                    let fixed = super::extra::fixed(i);
-                    let values: Vec<String> = o.values.iter().map(|v| super::extra::name(v.1).to_owned()).collect();
-                    let off_on = o.values.len() == 2 && o.values.iter().all(|v| v.1.starts_with("menu.choice.o"));
-                    Line::Row {
-                        label: t(&format!("look.start.{}.label", o.key)).to_owned(),
-                        value: values[at].clone(),
-                        control: if off_on { Control::Switch(o.values[at].0 == "1") } else { Control::Choice },
-                        values,
-                        dim: fixed,
-                        pending: false,
-                    }
-                }
-                Item::See => Line::Row {
-                    label: t("look.see.label").to_owned(),
-                    value: format!("{} %", menu::see(s)),
-                    values: menu::SEES.iter().map(|v| format!("{v} %")).collect(),
-                    control: Control::Choice,
-                    dim: false,
-                    pending: false,
-                },
-                Item::Console => {
-                    let chosen = menu::series_s(s);
-                    let running = crate::console::current() == crate::console::Console::SeriesS;
-                    let pending = !menu::console_fixed() && chosen != running;
-                    pending_any |= pending;
-                    Line::Row {
-                        label: t("look.console.label").to_owned(),
-                        value: console_words[usize::from(chosen)].clone(),
-                        values: console_words.to_vec(),
-                        control: Control::Choice,
-                        dim: menu::console_fixed(),
-                        pending,
-                    }
-                }
-                Item::Opt(o) => {
-                    let opt = &s.opts[o];
-                    let label = menu::setting_label(opt.def).to_owned();
-                    match &opt.env {
-                        Some((text, _)) => Line::Row {
-                            label,
-                            value: text.clone(),
-                            values: vec![text.clone()],
-                            control: Control::Choice,
-                            dim: true,
-                            pending: false,
-                        },
-                        None => {
-                            let values: Vec<String> = std::iter::once(opt.display_text(None))
-                                .chain((0..opt.def.choices.len()).map(|i| opt.display_text(Some(i))))
-                                .collect();
-                            let texts: Vec<&str> = opt.def.choices.iter().map(|c| c.text).collect();
-                            let control = match opt.wanted {
-                                Some(i) if texts == ["off", "on"] => Control::Switch(i == 1),
-                                _ => Control::Choice,
-                            };
-                            let pending = opt.wanted != opt.running && matches!(opt.when(s.live), When::Start(_));
-                            pending_any |= pending;
-                            let values: Vec<String> = values.into_iter().enumerate().map(|(j, v)| with_size(s, opt, j.checked_sub(1), v)).collect();
-                            let value = with_size(s, opt, opt.wanted, opt.display_text(opt.wanted));
-                            Line::Row { label, value, values, control, dim: unused(s, opt), pending }
-                        }
-                    }
-                }
-            });
+    let section = tabs[tab].section_at(at);
+    let first_row = tabs[tab].first_row(section);
+    let picked = at - first_row;
+    let needs_restart = |item: &Item| match *item {
+        Item::Opt(i) => {
+            let opt = &s.opts[i];
+            opt.env.is_none() && opt.wanted != opt.running && matches!(opt.when(s.live), When::Start(_))
         }
+        Item::KeyboardDriving => mouse::keyboard_driving_wanted() != crate::vehicle::keyboard_driving(),
+        Item::Console => !menu::console_fixed() && menu::series_s(s) != (crate::console::current() == crate::console::Console::SeriesS),
+        Item::Heap => super::extra::asked().is_some_and(|a| Some(Some(a)) != super::extra::heap()),
+        _ => false,
+    };
+    let pending_any = list.iter().any(needs_restart);
+    for item in &tabs[tab].sections[section].items {
+        lines.push(match *item {
+            Item::Style => Line {
+                label: t("look.menu_style.label").to_owned(),
+                value: style_words[usize::from(menu::classic(s))].clone(),
+                values: style_words.to_vec(),
+                control: Control::Choice,
+                dim: false,
+                pending: false,
+            },
+            Item::Export => Line {
+                label: t("look.share.export.label").to_owned(),
+                value: t("look.share.export.value").to_owned(),
+                values: vec![t("look.share.export.value").to_owned()],
+                control: Control::Choice,
+                dim: false,
+                pending: false,
+            },
+            Item::Import => Line {
+                label: t("look.share.import.label").to_owned(),
+                value: t("look.share.import.value").to_owned(),
+                values: vec![t("look.share.import.value").to_owned()],
+                control: Control::Choice,
+                dim: false,
+                pending: false,
+            },
+            Item::Restart => Line {
+                label: t("look.restart.label").to_owned(),
+                value: t("look.restart.value").to_owned(),
+                values: vec![t("look.restart.value").to_owned()],
+                control: Control::Choice,
+                dim: false,
+                pending: false,
+            },
+            Item::FactoryReset => Line {
+                label: t("look.factory_reset.label").to_owned(),
+                value: t("look.factory_reset.value").to_owned(),
+                values: vec![t("look.factory_reset.value").to_owned()],
+                control: Control::Choice,
+                dim: false,
+                pending: false,
+            },
+            Item::KeyboardDriving => {
+                let on = mouse::keyboard_driving_wanted();
+                let pending = needs_restart(item);
+                Line {
+                    label: t("controls.keyboard_driving.label").to_owned(),
+                    value: t(if on { "menu.choice.on" } else { "menu.choice.off" }).to_owned(),
+                    values: vec![t("menu.choice.off").to_owned(), t("menu.choice.on").to_owned()],
+                    control: Control::Switch(on),
+                    dim: false,
+                    pending,
+                }
+            }
+            Item::Text => Line {
+                label: t("look.text.label").to_owned(),
+                value: t(text_size(s).1).to_owned(),
+                values: TEXTS.iter().map(|x| t(x.1).to_owned()).collect(),
+                control: Control::Choice,
+                dim: false,
+                pending: false,
+            },
+            Item::Heap => {
+                let read = super::extra::heap();
+                let pending = needs_restart(item);
+                let shown = super::extra::asked().map(Some).or(read);
+                Line {
+                    label: t("look.heap.label").to_owned(),
+                    value: shown.map_or_else(|| t("look.heap.unknown").to_owned(), heap_name),
+                    values: super::extra::HEAPS.iter().map(|&mb| heap_name(Some(mb))).collect(),
+                    control: Control::Choice,
+                    dim: read.is_none(),
+                    pending,
+                }
+            }
+            Item::Start(i) => {
+                let o = &super::extra::STARTS[i];
+                let at = super::extra::current(s, i);
+                let fixed = super::extra::fixed(i);
+                let values: Vec<String> = o.values.iter().map(|v| super::extra::name(v.1).to_owned()).collect();
+                let off_on = o.values.len() == 2 && o.values.iter().all(|v| v.1.starts_with("menu.choice.o"));
+                Line {
+                    label: t(&format!("look.start.{}.label", o.key)).to_owned(),
+                    value: values[at].clone(),
+                    control: if off_on { Control::Switch(o.values[at].0 == "1") } else { Control::Choice },
+                    values,
+                    dim: fixed,
+                    pending: false,
+                }
+            }
+            Item::See => Line {
+                label: t("look.see.label").to_owned(),
+                value: format!("{} %", menu::see(s)),
+                values: menu::SEES.iter().map(|v| format!("{v} %")).collect(),
+                control: Control::Choice,
+                dim: false,
+                pending: false,
+            },
+            Item::Console => {
+                let chosen = menu::series_s(s);
+                let pending = needs_restart(item);
+                Line {
+                    label: t("look.console.label").to_owned(),
+                    value: console_words[usize::from(chosen)].clone(),
+                    values: console_words.to_vec(),
+                    control: Control::Choice,
+                    dim: menu::console_fixed(),
+                    pending,
+                }
+            }
+            Item::Opt(o) => {
+                let opt = &s.opts[o];
+                let label = menu::setting_label(opt.def).to_owned();
+                match &opt.env {
+                    Some((text, _)) => Line {
+                        label,
+                        value: text.clone(),
+                        values: vec![text.clone()],
+                        control: Control::Choice,
+                        dim: true,
+                        pending: false,
+                    },
+                    None => {
+                        let values: Vec<String> = std::iter::once(opt.display_text(None))
+                            .chain((0..opt.def.choices.len()).map(|i| opt.display_text(Some(i))))
+                            .collect();
+                        let texts: Vec<&str> = opt.def.choices.iter().map(|c| c.text).collect();
+                        let control = match opt.wanted {
+                            Some(i) if texts == ["off", "on"] => Control::Switch(i == 1),
+                            _ => Control::Choice,
+                        };
+                        let pending = needs_restart(item);
+                        let values: Vec<String> = values.into_iter().enumerate().map(|(j, v)| with_size(s, opt, j.checked_sub(1), v)).collect();
+                        let value = with_size(s, opt, opt.wanted, opt.display_text(opt.wanted));
+                        Line { label, value, values, control, dim: unused(s, opt), pending }
+                    }
+                }
+            }
+        });
     }
     let timing = match list.get(at) {
         Some(&Item::Opt(o)) if s.opts[o].env.is_none() => Some(match s.opts[o].when(s.live) {
@@ -1131,7 +1173,7 @@ fn view(s: &State) -> View {
                     notes.push(format!("{}\t{running}", super::file::when_localized(when)));
                 }
             }
-            if opt.env.is_none() {
+            if opt.env.is_none() && opt.def.target.kept() {
                 // What the first value, the default, is.
                 let key = if opt.def.target.layer_default().is_some() { "look.default.layer" } else { "look.default.title" };
                 notes.push(format!("	{}", t(key)));
@@ -1148,6 +1190,7 @@ fn view(s: &State) -> View {
     }
     let foot_note = match &s.menu.note {
         Some(note) => Some(note.clone()),
+        None if tabs[tab].name == "look.tab.cheats" => Some(t("look.session").to_owned()),
         None if pending_any => Some(t("look.pending_restart").to_owned()),
         None => None,
     };
@@ -1157,7 +1200,18 @@ fn view(s: &State) -> View {
         sony: s.menu.look.pad && sony_prompts(),
         chinese,
         title: t("look.title").trim_start_matches("ZONX ").trim_end_matches(" ZONX").to_owned(),
-        tabs: tabs.iter().map(|t_| upper(t(t_.name), chinese)).collect(),
+        tabs: tabs.iter().map(|page| {
+            let group = match page.name {
+                "look.tab.display" => Some("look.group.video"),
+                "look.tab.controls" => Some("look.group.game"),
+                "look.tab.quality" => Some("look.group.advanced"),
+                _ => None,
+            };
+            (group.map(|k| upper(t(k), chinese)), upper(t(page.name), chinese))
+        }).collect(),
+        sections: tabs[tab].sections.iter().map(|s| t(s.title).to_owned()).collect(),
+        section,
+        first_row,
         tab,
         lines,
         picked,
@@ -1180,7 +1234,7 @@ fn view(s: &State) -> View {
                 (upper(t("look.foot.back"), chinese), 'B'),
             ],
             reset_title: upper(t("look.reset.title"), chinese),
-            reset_text: t("look.reset.text").to_owned(),
+            reset_text: format!("{} · {}", t(tabs[tab].name), t("look.reset.text")),
             yes: upper(t("look.reset.yes"), chinese),
             no: upper(t("look.reset.no"), chinese),
         },
@@ -1296,6 +1350,7 @@ struct LookHitMap {
     reset_yes: Option<HitRect>,
     reset_no: Option<HitRect>,
     tabs: Vec<(usize, HitRect)>,
+    sections: Vec<(usize, HitRect)>,
     rows: Vec<RowHit>,
     options: Vec<(usize, HitRect)>,
     foot_buttons: Vec<(char, HitRect)>,
@@ -1361,6 +1416,15 @@ pub(super) fn on_mouse_click(s: &mut State, nx: f32, ny: f32) -> bool {
         }
     }
     let tab = s.menu.look.tab.min(tabs_vec.len() - 1);
+    for &(section, rect) in &map.sections {
+        if rect.contains(px, py) && section < tabs_vec[tab].sections.len() {
+            s.menu.look.row[tab] = tabs_vec[tab].first_row(section);
+            s.menu.look.in_category = true;
+            s.menu.look.choosing = None;
+            s.menu.note = None;
+            return true;
+        }
+    }
     let list = rows(&tabs_vec[tab]);
     let at = s.menu.look.row[tab].min(list.len().saturating_sub(1));
     for &(opt_idx, rect) in &map.options {
@@ -2000,6 +2064,9 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
     let suffix_x = brand_x + c.width("ZON", brand);
     c.text(suffix_x, geo.y(53.0), "X", brand, PINK);
     c.text(geo.x(310.0), geo.y(53.0), &v.title, heading_font, WHITE);
+    let page_x = geo.x(310.0) + c.width(&v.title, heading_font) + geo.s(38.0);
+    c.chevron(page_x, geo.y(53.0), geo.s(19.0), true, DIM);
+    c.text(page_x + geo.s(35.0), geo.y(53.0), &v.tabs[v.tab].1, heading_font, IVORY);
     c.text_right(
         geo.x(1876.0),
         geo.y(53.0),
@@ -2018,9 +2085,18 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
             false,
         );
     }
-    let step = (762.0 / v.tabs.len().max(1) as f32).min(68.0);
-    for (i, name) in v.tabs.iter().enumerate() {
-        let y = geo.y(134.0 + i as f32 * step);
+    let groups = v.tabs.iter().filter(|(group, _)| group.is_some()).count();
+    let step = ((770.0 - 50.0 * groups as f32) / v.tabs.len().max(1) as f32).min(60.0);
+    let mut rail_y = 120.0;
+    for (i, (group, name)) in v.tabs.iter().enumerate() {
+        if let Some(group) = group {
+            let font = (HEAD_FACE, geo.px(19.0), 600);
+            let label = c.fitted(group, font, geo.s(230.0));
+            c.text(geo.x(30.0), geo.y(rail_y + 24.0), &label, font, IVORY);
+            rail_y += 50.0;
+        }
+        let y = geo.y(rail_y);
+        rail_y += step;
         let bottom = y + geo.s(step - 4.0);
         let active = i == v.tab;
         if active {
@@ -2043,9 +2119,8 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
         } else {
             LILAC
         };
-        let label = c.fitted(name, tab_font, geo.s(212.0));
-        c.disc(geo.x(35.0), mid, geo.s(4.0), tab_ink);
-        c.text(geo.x(51.0), mid, &label, tab_font, tab_ink);
+        let label = c.fitted(name, tab_font, geo.s(228.0));
+        c.text(geo.x(32.0), mid, &label, tab_font, tab_ink);
         if let Some(hm) = hits.as_deref_mut() {
             hm.tabs
                 .push((i, HitRect::from_px(geo.x(12.0), y, geo.x(274.0), bottom, fw_px, fh_px)));
@@ -2062,104 +2137,95 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
     if v.in_category && v.choosing.is_none() {
         c.text(geo.x(161.0), geo.y(922.0), "←   →", arrows, PINK);
     }
+    // One persistent strip for every section. Give longer translated names more space.
+    let shortcut = if v.sony { "L1 / R1" } else if v.pad { "LB / RB" } else { "Q / E" };
+    let section_font = (HEAD_FACE, geo.px(23.0), 600);
+    let widths: Vec<_> = v.sections.iter().map(|name| c.width(name, section_font) + geo.s(48.0)).collect();
+    let room = geo.s(1560.0) - c.width(shortcut, tab_font);
+    let total = widths.iter().sum::<f32>().max(1.0);
+    let mut x = geo.x(310.0);
+    let (y0, y1) = (geo.y(113.0), geo.y(185.0));
+    c.rect(geo.x(286.0), geo.y(106.0), geo.x(1920.0), y1, (21, 20, 31), 0.85, false);
+    for (i, (name, width)) in v.sections.iter().zip(widths).enumerate() {
+        let span = width * (room / total).min(1.0) + (room - total).max(0.0) / v.sections.len() as f32;
+        let active = i == v.section;
+        if active {
+            c.rect(x, y0, x + span, y1, PINK, 0.10, false);
+            c.rect(x, y1 - geo.s(4.0), x + span, y1, PINK, 1.0, true);
+        }
+        let label = c.fitted(name, section_font, (span - geo.s(16.0)).max(0.0));
+        let center = x + (span - c.width(&label, section_font)) / 2.0;
+        c.text(center, (y0 + y1) / 2.0, &label, section_font, if active { IVORY } else { LILAC });
+        if let Some(hm) = hits.as_deref_mut() {
+            hm.sections.push((i, HitRect::from_px(x, y0, x + span, y1, fw_px, fh_px)));
+        }
+        x += span;
+    }
+    c.text_right(geo.x(1884.0), (y0 + y1) / 2.0, shortcut, tab_font, DIM);
+
     let base_geo = geo;
     let geo = Geo {
         ox: geo.x(278.0),
         ..geo
     };
-    // The list: rows always 68 high (the list scrolls), a heading 68 high with 30 before it.
-    let (top, bottom): (f32, f32) = (171.0, 850.0);
-    let mut ys: Vec<(f32, f32)> = Vec::with_capacity(v.lines.len());
-    let mut y = top;
-    for (i, l) in v.lines.iter().enumerate() {
-        if matches!(l, Line::Heading(_)) && i > 0 {
-            y += 30.0;
-        }
-        ys.push((y, y + 68.0));
-        y += 68.0;
-    }
-    let content_end = y;
-    let mut scroll: f32 = 0.0;
-    if let Some(&(_, end)) = ys.get(v.picked) {
-        let at = v.picked;
-        let first = if at > 0 && matches!(v.lines[at - 1], Line::Heading(_)) { at - 1 } else { at };
-        if end > bottom {
-            scroll = end - bottom;
-        }
-        if ys[first].0 - scroll < top {
-            scroll = ys[first].0 - top;
-        }
-    }
-    scroll = scroll.clamp(0.0, (content_end - bottom).max(0.0));
+    let top = 207.0;
+    const ROWS_SHOWN: usize = 9;
+    let bottom = top + ROWS_SHOWN as f32 * 68.0;
+    let content_end = top + v.lines.len() as f32 * 68.0;
+    let first = v.picked.saturating_sub(ROWS_SHOWN - 1);
+    let scroll = first as f32 * 68.0;
     let (lx0, lx1): (f32, f32) = (33.0, 970.0);
     let arrow_right = 925.0;
     let yes_no = (t("menu.choice.on"), t("menu.choice.off"));
-    let mut counter = (0, 0);
-    for (i, (l, &(y0, y1))) in v.lines.iter().zip(&ys).enumerate() {
-        if matches!(l, Line::Row { .. }) {
-            counter.1 += 1;
-            if i == v.picked {
-                counter.0 = counter.1;
-            }
-        }
-        let (y0, y1) = (y0 - scroll, y1 - scroll);
-        if y0 < top - 0.5 || y1 > bottom + 0.5 {
-            continue;
-        }
-        // A heading is not left at the foot without its first row.
-        if matches!(l, Line::Heading(_)) && ys.get(i + 1).is_some_and(|&(_, next)| next - scroll > bottom + 0.5) {
-            continue;
-        }
+    for (i, line) in v.lines.iter().enumerate().skip(first).take(ROWS_SHOWN) {
+        let y0 = top + (i - first) as f32 * 68.0;
+        let y1 = y0 + 68.0;
         let mid = geo.y((y0 + y1) / 2.0);
-        match l {
-            Line::Heading(title) => c.text(geo.x(lx0), geo.y(y0 + 35.0), title, heading_font, IVORY),
-            Line::Row { label, value, values, control, dim, pending } => {
-                let picked = v.in_category && i == v.picked;
-                let ink = if picked { INK } else if *dim { DIM } else { WHITE };
-                if picked {
-                    c.gradient(geo.x(lx0), geo.y(y0 + 2.0), geo.x(lx1), geo.y(y1 - 2.0), PINK, (255, 162, 124));
-                } else {
-                    c.rect(geo.x(lx0), geo.y(y1) - line_t, geo.x(950.0), geo.y(y1), WHITE, 0.18, false);
-                }
-                if *pending {
-                    c.disc(geo.x(lx0 + 7.0), mid, geo.s(3.5), PINK);
-                }
-                let label = c.fitted(label, label_font, geo.s(520.0));
-                c.text(geo.x(lx0 + 16.0), mid, &label, label_font, ink);
-                let label_end = geo.x(lx0 + 16.0) + c.width(&label, label_font);
-                draw_control(&mut c, geo, *control, value, values, mid, arrow_right, picked, *dim, label_font, label_end, yes_no);
-                if let Some(hm) = hits.as_deref_mut() {
-                    let row_y0 = geo.y(y0 + 2.0);
-                    let row_y1 = geo.y(y1 - 2.0);
-                    let (left_arrow, right_arrow, switch) = match *control {
-                        Control::Switch(_) => (
-                            None,
-                            None,
-                            Some(HitRect::from_px(geo.x(840.0), row_y0, geo.x(lx1), row_y1, fw_px, fh_px)),
-                        ),
-                        Control::Choice if values.len() > 1 => (
-                            Some(HitRect::from_px(geo.x(arrow_right - 54.0), row_y0, geo.x(arrow_right - 18.0), row_y1, fw_px, fh_px)),
-                            Some(HitRect::from_px(geo.x(arrow_right - 18.0), row_y0, geo.x(arrow_right + 22.0), row_y1, fw_px, fh_px)),
-                            None,
-                        ),
-                        Control::Choice => (None, None, None),
-                    };
-                    hm.rows.push(RowHit {
-                        row_index: counter.1 - 1,
-                        rect: HitRect::from_px(geo.x(lx0), row_y0, geo.x(lx1), row_y1, fw_px, fh_px),
-                        left_arrow,
-                        right_arrow,
-                        switch,
-                    });
-                }
-            }
+        let Line { label, value, values, control, dim, pending } = line;
+        let picked = v.in_category && i == v.picked;
+        let ink = if picked { INK } else if *dim { DIM } else { WHITE };
+        if picked {
+            c.gradient(geo.x(lx0), geo.y(y0 + 2.0), geo.x(lx1), geo.y(y1 - 2.0), PINK, (255, 162, 124));
+        } else {
+            c.rect(geo.x(lx0), geo.y(y1) - line_t, geo.x(950.0), geo.y(y1), WHITE, 0.18, false);
+        }
+        if *pending {
+            c.disc(geo.x(lx0 + 7.0), mid, geo.s(3.5), PINK);
+        }
+        let label = c.fitted(label, label_font, geo.s(520.0));
+        c.text(geo.x(lx0 + 16.0), mid, &label, label_font, ink);
+        let label_end = geo.x(lx0 + 16.0) + c.width(&label, label_font);
+        draw_control(&mut c, geo, *control, value, values, mid, arrow_right, picked, *dim, label_font, label_end, yes_no);
+        if let Some(hm) = hits.as_deref_mut() {
+            let row_y0 = geo.y(y0 + 2.0);
+            let row_y1 = geo.y(y1 - 2.0);
+            let (left_arrow, right_arrow, switch) = match *control {
+                Control::Switch(_) => (
+                    None,
+                    None,
+                    Some(HitRect::from_px(geo.x(840.0), row_y0, geo.x(lx1), row_y1, fw_px, fh_px)),
+                ),
+                Control::Choice if values.len() > 1 => (
+                    Some(HitRect::from_px(geo.x(arrow_right - 54.0), row_y0, geo.x(arrow_right - 18.0), row_y1, fw_px, fh_px)),
+                    Some(HitRect::from_px(geo.x(arrow_right - 18.0), row_y0, geo.x(arrow_right + 22.0), row_y1, fw_px, fh_px)),
+                    None,
+                ),
+                Control::Choice => (None, None, None),
+            };
+            hm.rows.push(RowHit {
+                row_index: v.first_row + i,
+                rect: HitRect::from_px(geo.x(lx0), row_y0, geo.x(lx1), row_y1, fw_px, fh_px),
+                left_arrow,
+                right_arrow,
+                switch,
+            });
         }
     }
-    // Where the row picked is in the list, under it at the left: "17 / 24".
-    if counter.0 > 0 {
+    // The counter is local to this section. Mouse hits use page-relative indices.
+    if !v.lines.is_empty() {
         let (cf, cy) = ((BODY_FACE, geo.px(23.0), 400), geo.y(879.0));
-        let here = counter.0.to_string();
-        let rest = format!("  /  {}", counter.1);
+        let here = (v.picked + 1).to_string();
+        let rest = format!("  /  {}", v.lines.len());
         c.text(geo.x(lx0), cy, &here, cf, WHITE);
         let hw = c.width(&here, cf);
         c.text(geo.x(lx0) + hw, cy, &rest, cf, DIM);
@@ -2187,7 +2253,20 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
     c.rect(geo.x(hx0), geo.y(hy + 63.0), geo.x(hx1), geo.y(hy + 63.0) + line_t, PINK, 0.9, true);
     hy += 109.0;
     let step = 33.0 * geo.text;
-    for l in c.wrap(&v.help_text, help_font, geo.s(hx1 - hx0)) {
+    // Keep the focused option visible even for long descriptions and large fonts.
+    let help = c.wrap(&v.help_text, help_font, geo.s(hx1 - hx0));
+    let limit = if v.choosing.is_some() {
+        2
+    } else {
+        let reserve = if v.options.len() > 1 { 150.0 } else { 0.0 };
+        ((925.0 - hy - reserve) / step) as usize
+    };
+    for (i, line) in help.iter().take(limit).enumerate() {
+        let l = if i + 1 == limit && help.len() > limit {
+            c.fitted(&format!("{line}…"), help_font, geo.s(hx1 - hx0))
+        } else {
+            line.clone()
+        };
         c.text(geo.x(hx0), geo.y(hy), &l, help_font, WHITE);
         hy += step;
     }
@@ -2197,26 +2276,25 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
         hy += 40.0;
         // A list longer than the room: the part around the one chosen (or
         // the current one), as many as fit down to the foot.
-        let room = (((885.0 - hy) / 38.0).floor() as usize + 1).max(1);
+        let row_h = 38.0 * geo.text;
+        let reserve = if v.choosing.is_some() { 0.0 } else { step * (v.notes.len().min(3) as f32 + 1.0) };
+        let room = (((925.0 - reserve - hy) / row_h).floor() as usize + 1).max(1);
         let focus = v.choosing.or_else(|| v.options.iter().position(|(_, current)| *current)).unwrap_or(0);
         let first = focus.saturating_sub(room / 2).min(v.options.len().saturating_sub(room));
-        for (n, (o, current)) in v.options.iter().enumerate().skip(first) {
-            if hy > 885.0 {
-                break;
-            }
+        for (n, (o, current)) in v.options.iter().enumerate().skip(first).take(room) {
             if v.choosing == Some(n) {
-                c.rect(geo.x(hx0), geo.y(hy - 19.0), geo.x(hx1), geo.y(hy + 19.0), WHITE, 0.25, true);
-                c.rect(geo.x(hx0), geo.y(hy - 19.0), geo.x(hx0 + 6.0), geo.y(hy + 19.0), PINK, 0.9, true);
+                c.rect(geo.x(hx0), geo.y(hy - row_h / 2.0), geo.x(hx1), geo.y(hy + row_h / 2.0), WHITE, 0.25, true);
+                c.rect(geo.x(hx0), geo.y(hy - row_h / 2.0), geo.x(hx0 + 6.0), geo.y(hy + row_h / 2.0), PINK, 0.9, true);
             }
             let o=c.fitted(o,help_strong,geo.s(hx1-hx0-26.0));
             c.text(geo.x(hx0 + 26.0), geo.y(hy), &o, if *current { help_strong } else { help_font }, if *current { IVORY } else { WHITE });
             if let Some(hm) = hits.as_deref_mut() {
                 hm.options.push((
                     n,
-                    HitRect::from_px(geo.x(hx0), geo.y(hy - 19.0), geo.x(hx1), geo.y(hy + 19.0), fw_px, fh_px),
+                    HitRect::from_px(geo.x(hx0), geo.y(hy - row_h / 2.0), geo.x(hx1), geo.y(hy + row_h / 2.0), fw_px, fh_px),
                 ));
             }
-            hy += 38.0;
+            hy += row_h;
         }
     }
     if !v.notes.is_empty() {
@@ -2226,7 +2304,7 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
             let (warn, plain) = note.split_once('\t').unwrap_or((note.as_str(), ""));
             for (part, ink, f) in [(warn, PINK, (BODY_FACE, geo.px(23.0), 400)), (plain, WHITE, help_font)] {
                 for l in c.wrap(part, f, geo.s(hx1 - hx0)) {
-                    if hy > 990.0 {
+                    if hy > 932.0 {
                         break;
                     }
                     c.text(geo.x(hx0), geo.y(hy), &l, f, ink);
@@ -2358,7 +2436,7 @@ mod tests {
                         .iter()
                         .find(|s| s.key == k)
                         .unwrap_or_else(|| panic!("unknown key {k} in {layout_name}"));
-                    // The fork's World options sit in the Picture layout (shown while the world page is on).
+                    // The catalogue includes a separate page for session-only actions.
                     let page_ok = setting.page == expected_page
                         || (expected_page == Page::Picture && setting.page == Page::World);
                     assert!(
@@ -2463,7 +2541,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "marker +taa in TEST_LAYOUT points to non-marker setting taa")]
     fn layout_validator_rejects_plus_marker_for_non_marker_setting() {
-        let bad: &[(&str, &[(&str, &[&str])])] = &[("look.tab.upscaling", &[("look.section.detail", &["+taa"])])];
+        let bad: &[(&str, &[(&str, &[&str])])] = &[("look.tab.graphics", &[("look.section.detail", &["+taa"])])];
         validate_layout_table_with("TEST_LAYOUT", bad, Page::Picture, |k| k == "taa");
     }
 
@@ -2533,6 +2611,7 @@ mod tests {
             applied: false,
         };
         s.menu.look.in_category = true;
+        s.menu.look.tab = tabs(&s).iter().position(|t| t.name == "look.tab.system").unwrap();
         menu::set_value(&mut s, "text", Some(TEXTS[1].0));
         menu::set_see(&mut s, 60);
         act_on(&mut s, RESET_ALL);
@@ -2549,7 +2628,7 @@ mod tests {
     }
 
     fn sample(ask_reset: bool) -> View {
-        let row = |label: &str, control| Line::Row {
+        let row = |label: &str, control| Line {
             label: label.into(),
             value: "b".into(),
             values: vec!["a".into(), "b".into()],
@@ -2563,10 +2642,13 @@ mod tests {
             sony: false,
             chinese: false,
             title: "ZONX SETTINGS".into(),
-            tabs: (0..7).map(|i| format!("TAB NUMBER {i}")).collect(),
+            tabs: (0..7).map(|i| (None, format!("TAB NUMBER {i}"))).collect(),
+            sections: vec!["Section".into()],
+            section: 0,
+            first_row: 0,
             tab: 5,
-            lines: vec![Line::Heading("H".into()), row("one", Control::Choice), row("two", Control::Switch(true))],
-            picked: 1,
+            lines: vec![row("one", Control::Choice), row("two", Control::Switch(true))],
+            picked: 0,
             help_title: "T".into(),
             help_text: "some help text that wraps".into(),
             options: vec![("a".into(), true), ("b".into(), false)],
@@ -2647,6 +2729,73 @@ mod tests {
     }
 
     #[test]
+    fn cheats_contain_only_session_actions_and_never_hide_saved_settings() {
+        let s = preview_state();
+        for enabled in [false, true] {
+            let pages = catalogue(&s, enabled);
+            assert_eq!(pages.iter().any(|t| t.name == "look.tab.cheats"), enabled);
+            let mut seen = Vec::new();
+            for page in &pages {
+                for item in rows(page) {
+                    assert!(!seen.contains(&item), "duplicate {item:?}");
+                    seen.push(item);
+                    let is_cheat = page.name == "look.tab.cheats";
+                    match item {
+                        Item::Opt(i) => {
+                            assert_eq!(s.opts[i].def.page == Page::World, is_cheat);
+                            assert_eq!(s.opts[i].def.target.kept(), !is_cheat);
+                        }
+                        _ => assert!(!is_cheat),
+                    }
+                }
+            }
+            for (i, o) in s.opts.iter().enumerate() {
+                assert_eq!(seen.contains(&Item::Opt(i)), enabled || o.def.page != Page::World, "{}", o.def.key);
+            }
+        }
+    }
+
+    #[test]
+    fn section_shortcuts_jump_to_the_correct_rows_without_changing_values() {
+        let mut s = preview_state();
+        for (i, page) in tabs(&s).iter().enumerate() {
+            s.menu.look.tab = i;
+            s.menu.look.in_category = false;
+            act_on(&mut s, PREV_PAGE);
+            assert!(s.menu.look.in_category);
+            assert_eq!(view(&s).section, page.sections.len() - 1);
+            let mut start = 0;
+            for (j, section) in page.sections.iter().enumerate() {
+                act_on(&mut s, NEXT_PAGE);
+                let v = view(&s);
+                assert_eq!(v.section, j);
+                assert_eq!(v.first_row, start);
+                assert_eq!(v.lines.len(), section.items.len());
+                assert_eq!(v.picked, 0);
+                assert_eq!(s.menu.look.row[i], start);
+                start += section.items.len();
+            }
+        }
+        assert!(s.opts.iter().all(|o| o.wanted.is_none() && o.queued.is_none()));
+    }
+
+    #[test]
+    fn long_lists_keep_the_chosen_value_visible_above_the_footer() {
+        let mut v = sample(false);
+        v.text = 1.4;
+        v.help_text = "A long description ".repeat(100);
+        v.options = (0..100).map(|i| (i.to_string(), i == 0)).collect();
+        v.choosing = Some(99);
+        v.first_row = 16;
+        let mut hits = LookHitMap::default();
+        paint_with_hits(&v, 1280, 720, Some(&mut hits)).unwrap();
+        assert_eq!(hits.rows[1].row_index, 17);
+        let (index, rect) = hits.options.last().unwrap();
+        assert_eq!(*index, 99);
+        assert!(rect.y1 < 0.85);
+    }
+
+    #[test]
     fn sidebar_navigation_keeps_each_category_selection_for_keys_and_pad() {
         for pad in [false, true] {
             let mut s = preview_state();
@@ -2687,47 +2836,12 @@ mod tests {
             let mut hits = LookHitMap::default();
             let _ = paint_with_hits(&v, 1920, 1080, Some(&mut hits)).expect("painted tab");
 
-            // Compute visible Line::Row entries using the same list viewport geometry.
-            let (top, bottom): (f32, f32) = (171.0, 850.0);
-            let mut ys = Vec::with_capacity(v.lines.len());
-            let mut y = top;
-            for (i, l) in v.lines.iter().enumerate() {
-                if matches!(l, Line::Heading(_)) && i > 0 {
-                    y += 30.0;
-                }
-                ys.push((y, y + 68.0));
-                y += 68.0;
+            let expected_rows: Vec<_> = v.lines.iter().take(9).enumerate()
+                .map(|(i, line)| (i, line.control, line.values.len())).collect();
+            assert_eq!(hits.sections.len(), all_tabs[tab_idx].sections.len());
+            for pair in hits.sections.windows(2) {
+                assert!(pair[0].1.x1 <= pair[1].1.x0);
             }
-            let content_end = y;
-            let mut scroll = 0.0f32;
-            if let Some(&(_, end)) = ys.get(v.picked) {
-                let first = if v.picked > 0 && matches!(v.lines[v.picked - 1], Line::Heading(_)) {
-                    v.picked - 1
-                } else {
-                    v.picked
-                };
-                if end > bottom {
-                    scroll = end - bottom;
-                }
-                if ys[first].0 - scroll < top {
-                    scroll = ys[first].0 - top;
-                }
-            }
-            scroll = scroll.clamp(0.0, (content_end - bottom).max(0.0));
-
-            let mut expected_rows = Vec::new();
-            let mut row_counter = 0usize;
-            for (l, &(y0, y1)) in v.lines.iter().zip(&ys) {
-                if let Line::Row { values, control, .. } = l {
-                    let idx = row_counter;
-                    row_counter += 1;
-                    let (ry0, ry1) = (y0 - scroll, y1 - scroll);
-                    if ry0 >= top - 0.5 && ry1 <= bottom + 0.5 {
-                        expected_rows.push((idx, *control, values.len()));
-                    }
-                }
-            }
-
             assert!(
                 !expected_rows.is_empty(),
                 "tab {tab_idx} ({}) should have visible controls",
@@ -2811,10 +2925,18 @@ mod tests {
     fn look_picture() {
         let Some(path) = std::env::var_os("LARP_MENU_SHOT") else { return };
         let mut s = preview_state();
-        s.menu.look.row = vec![0; tabs(&s).len()];
-        s.menu.look.row[0] = 3;
+        let pages = tabs(&s);
+        s.menu.look.row = vec![0; pages.len()];
+        if let Ok(page) = std::env::var("LARP_SHOT_PAGE") {
+            s.menu.look.tab = pages.iter().position(|tab| tab.name == page).expect("unknown preview page");
+        }
+        let row = std::env::var("LARP_SHOT_ROW").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        s.menu.look.row[s.menu.look.tab] = row;
         s.menu.look.in_category = std::env::var_os("LARP_SHOT_SIDEBAR").is_none();
         s.menu.look.pad = std::env::var_os("LARP_SHOT_PAD").is_some();
+        if std::env::var_os("LARP_SHOT_CHOOSER").is_some() {
+            act_on(&mut s, CONFIRM);
+        }
         let (w, h, px) = paint(&view(&s), 1280, 720).unwrap();
         let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
         for p in px {

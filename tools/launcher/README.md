@@ -45,6 +45,20 @@ Click a controller button, trigger, stick center or direction. For a chord, enab
 
 **F10** opens the sidebar. Use Up and Down to move, Enter / Cross / A to enter and Esc / Circle / B to go back. Left and Right adjust the selected setting. F9 cycles the performance views. Gold bars mark frames taking over 1.5 times the recent median.
 
+## F10 settings catalogue
+
+Select a page, then click a section along the top or jump with **Q / E**, **Page Up / Page Down**, **LB / RB** or **L1 / R1**. Up and Down continue into the next section. Use Enter or the controller confirm button to browse long lists before applying a choice. Reset page asks first and affects the whole selected page.
+
+| Group | Pages |
+| --- | --- |
+| Video | Display for output and screen effects, Graphics for presets, upscaling and world detail, Performance for frame generation, latency and memory |
+| Game | Controls, HUD and stats, Cheats, System for console, language, menu preferences and configuration files |
+| Advanced | Quality, Shadows, Textures, Water & fog. These options have unverified effects. |
+
+**Cheats** contains Weather, Time & speed, Player, Wanted level, Vehicles and Spawn a vehicle. These actions last for the current session. The launcher enables them with `LARP_WORLD_MENU=1`. Availability depends on game build support. The saved weather fix, crowd density and traffic density are under **Graphics → World**.
+
+**No shader rebuild is required when updating from 1.1.0.** Keep your cache. The normal startup check can still run.
+
 ## Build and test
 
 Run from the launcher source directory on Windows.
