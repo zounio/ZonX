@@ -1,8 +1,16 @@
-# Sunset launcher
+# ZonX 1.2 launcher
 
-Open **Launch Larp.exe** or use `bin\launch.ps1 -Setup`. The two console shortcuts open the same window with the corresponding console selected. Calling the script directly without `-Setup` still supports unattended launches.
+Open **Launch ZonX.exe** or use `bin\launch.ps1 -Setup`. The two console shortcuts open the same window with the corresponding console selected. Calling the script directly without `-Setup` still supports unattended launches.
 
-Click a row and choose from the dropdown. Changes last for one launch. The child script validates the choices after it has loaded its normal defaults. Reset changes restores the initial configuration.
+Use **Ctrl+F** or the search field to find a setting across all launch pages. Select a result to go to its row. Click a row or press Enter to open its choices. Use the wheel or arrow keys to browse a list and Esc to cancel. Tab changes sections. **Ctrl+Enter** launches the game from the main settings screen.
+
+A coral dot marks a custom setting. Use **Reset this setting** or Backspace to restore just the selected row. The launcher saves changes immediately in `launcher.ini` beside the executable. **Reset launcher** clears launcher overrides on every page. This leaves options.ini, F10 settings and key bindings intact. Shortcut flags apply to that launch only. Direct PowerShell launches bypass launcher.ini.
+
+**Display** offers all 11 supported output sizes, upscaler selection, internal resolution, sharpening, HDR and exposure. Auto previews the saved value where available. Render size estimates use the selected or saved output. Native displays 100%. For example, 2560×1440 with Quality renders at about 1712×960. Off uses the game's own upscaling.
+
+**Performance** offers frame generation, provider, Reflex, texture detail, crowd and traffic density. **HUD & camera** covers HUD position and size, first-person and vehicle FOV, depth of field and dark edges. Hardware and installed libraries determine which features work. Explicit launcher choices can lock their F10 rows for that run. Choose Auto or Automatic to restore the usual game and script behavior.
+
+All input methods allow keyboard and mouse navigation in F10. Your gameplay controls and prompt preference stay selected when you close the menu.
 
 | Controls | Input | Prompts |
 | --- | --- | --- |
@@ -47,7 +55,9 @@ Click a controller button, trigger, stick center or direction. For a chord, enab
 
 ## F10 settings catalogue
 
-Select a page, then click a section along the top or jump with **Q / E**, **Page Up / Page Down**, **LB / RB** or **L1 / R1**. Up and Down continue into the next section. Use Enter or the controller confirm button to browse long lists before applying a choice. Reset page asks first and affects the whole selected page.
+Select a page, then click a section along the top or jump with **Q / E**, **Page Up / Page Down**, **LB / RB** or **L1 / R1**. Up and Down continue into the next section. Use Enter or the controller confirm button to browse long lists before applying a choice. Long lists show up to 14 choices at a time. While browsing, Q / E or the shoulder buttons change pages. Left and Right jump between columns. Choose a real vehicle model and confirm to spawn it. Back cancels without spawning.
+
+Reset page asks first and affects the whole selected page.
 
 | Group | Pages |
 | --- | --- |
@@ -64,13 +74,13 @@ Select a page, then click a section along the top or jump with **Q / E**, **Page
 Run from the launcher source directory on Windows.
 
 ```powershell
-& "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /win32icon:zx.ico '/out:Launch Larp.exe' /r:System.Windows.Forms.dll /r:System.Drawing.dll /resource:pc-defaults.ini /resource:xbox.png /resource:dualsense.png Launcher.cs Sunset.cs Bindings.cs
+& "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /win32icon:zx.ico '/out:Launch ZonX.exe' /r:System.Windows.Forms.dll /r:System.Drawing.dll /resource:pc-defaults.ini /resource:xbox.png /resource:dualsense.png Launcher.cs ZonXForm.cs Bindings.cs
 .\tests\Smoke.ps1
 ```
 
-The test uses a temporary package and a simulated game. It exercises the mouse controls, applies per-run overrides, checks pipeline counts and verifies the launcher closes. It leaves the rendered screens in the temporary package.
+The test uses a temporary package and a simulated game. It exercises the mouse controls, checks saved overrides across restarts and reset, checks pipeline counts and verifies the launcher closes. It leaves the rendered screens in the temporary package.
 
-Install the executable and both console shortcuts at the package root. Place `launch.ps1` and `sunset.ps1` in its `bin` folder. This launch script carries the local ZonX package defaults. Preserve any custom defaults when integrating into a different package.
+Install the executable and both console shortcuts at the package root. Place `launch.ps1` and `zonx.ps1` in its `bin` folder. This launch script carries the local ZonX package defaults. Preserve any custom defaults when integrating into a different package.
 
 ## Controller images
 

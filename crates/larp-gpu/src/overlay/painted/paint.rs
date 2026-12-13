@@ -20,4 +20,4 @@ pub(super) struct Snapshot {
 // Palette (sRGB 0..255), the settings menu's.
 pub(super) const O_WHITE: [u8; 3] = [255, 255, 255];
 pub(super) const O_LABEL: [u8; 3] = [188, 186, 201];
-pub(super) const O_CYAN: [u8; 3] = [255, 137, 111];
+pub(super) const O_MINT: [u8; 3] = [123, 225, 190];

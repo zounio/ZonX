@@ -1,9 +1,10 @@
-//! The small performance panel, painted: the frame thread only records frame times ([`frame`]); a
+//! The performance panels, painted: the frame thread only records frame times ([`frame`]); a
 //! thread of its own paints the panel twice a second (GDI, Windows' own fonts) into a picture the
 //! overlay blends over the output. The drawing is the author's own, ported from his panels for
 //! VIctory and Darner (`painted/*`).
 
 mod canvas;
+mod detail;
 mod paint;
 mod small;
 
@@ -210,9 +211,35 @@ fn straight(px: &[u8]) -> Vec<[u8; 4]> {
         .collect()
 }
 
+/// Paint on the pipeline reporting thread. The very first frame or a resize
+/// can have a different size, even if the counters never change again.
+pub(super) fn progress(title: &'static str, made: u64, total: u64) -> super::Painter {
+    let render = move |size| {
+        let mut c = detail::progress(size, title, made, total);
+        shade(&mut c.px, c.w, |_| 0.94);
+        (c.w, c.h, straight(&c.px))
+    };
+    let size = output();
+    let strip = render(size);
+    Arc::new(move |w, h| {
+        OUTPUT.store((u64::from(w) << 32) | u64::from(h), Ordering::Relaxed);
+        Some(if (w, h) == size { strip.clone() } else { render((w, h)) })
+    })
+}
+
+pub(super) fn detailed(panel: &super::Panel) -> super::Painter {
+    let size = output();
+    let mut c = detail::paint(panel, size, super::panels::scale());
+    shade(&mut c.px, c.w, |_| 0.94 * super::panels::opacity());
+    shows_for(Arc::new((c.w, c.h, straight(&c.px))), size)
+}
+
 /// A painter for the overlay giving `strip`, if it was painted for that output.
 fn shows(strip: Strip) -> super::Painter {
-    let painted_for = output();
+    shows_for(strip, output())
+}
+
+fn shows_for(strip: Strip, painted_for: (u32, u32)) -> super::Painter {
     Arc::new(move |w, h| {
         OUTPUT.store((u64::from(w) << 32) | u64::from(h), Ordering::Relaxed);
         // (Whether it fits is the overlay's to say, once squeezed as the picture is.)
@@ -279,7 +306,7 @@ mod tests {
             let shown = straight(&canvas.px);
             let mut px = vec![[70u8, 80, 90]; (w * h) as usize];
             let (x0, y0) =
-                super::super::panels::place((canvas.w, canvas.h), (w, h), (14 * h).div_ceil(941));
+                super::super::panels::place((canvas.w, canvas.h), (w, h), super::super::panels::edge_margin(h));
             for y in 0..canvas.h.min(h.saturating_sub(y0)) {
                 for x in 0..canvas.w.min(w.saturating_sub(x0)) {
                     let [r, g, b, a] = shown[(y * canvas.w + x) as usize];

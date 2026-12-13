@@ -3376,7 +3376,7 @@ const WINE_TIER: &str = " Under Wine/Proton the tier comes from vkd3d-proton: ch
 /// cards it hits, where the supported GPUs are listed and how to run anyway.
 fn ray_queries_refusal(tier: i32, wine: bool) -> String {
     format!(
-        "host device: unsupported GPU: it reports no DirectX ray tracing (DXR tier {}), and larp needs DXR \
+        "host device: unsupported GPU: it reports no DirectX ray tracing (DXR tier {}), and ZonX needs DXR \
          (tier 1.1 for full lighting); without it the title stalls or crashes once it reaches its first 3D scene. \
          This is a missing GPU capability, not a lost device. GPUs below DXR 1.1 (GTX 10- and 16-series, \
          RX 5000 / RDNA 1, many integrated GPUs) are not supported: {SUPPORTED_GPUS}. LARP_ALLOW_NO_RT=1 starts \
@@ -3599,7 +3599,7 @@ fn create() -> windows::core::Result<Host> {
         if crate::slfg::backend_streamline() {
             crate::slfg::init();
         }
-        tracing::info!(build = build_name(), "LarpCity (github.com/larpcity/larp): larp build {}", build_name());
+        tracing::info!(build = build_name(), "{}", build_name());
         let native = !on_wine();
         // Under Wine, vkd3d-proton's dxil-spirv reads the translated code: one return block.
         larp_shader::emit::set_single_return(!native);
@@ -7575,35 +7575,61 @@ fn touches_other(
             .any(|&(owner, a, b)| owner != copy && a < to && b > from)
 }
 
-/// `ranges` with `more`, in order, joined where they overlap or touch.
+/// Add to an empty or already joined list of ranges. All callers start
+/// with an empty vector or the result of a previous join.
 fn join_ranges(ranges: &mut Vec<(usize, usize)>, more: impl IntoIterator<Item = (usize, usize)>) {
+    let before = ranges.len();
     ranges.extend(more.into_iter().filter(|r| r.0 < r.1));
-    ranges.sort_unstable();
-    let mut out: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
-    for &(from, to) in ranges.iter() {
-        match out.last_mut() {
-            Some(last) if from <= last.1 => last.1 = last.1.max(to),
-            _ => out.push((from, to)),
-        }
+    if ranges.len() == before {
+        return;
     }
-    *ranges = out;
+    ranges.sort_unstable();
+    // dedup_by passes the later entry first and keeps the earlier one.
+    ranges.dedup_by(|next, last| {
+        if next.0 > last.1 {
+            return false;
+        }
+        last.1 = last.1.max(next.1);
+        true
+    });
 }
 
-/// `(owner, from, to)` ranges joined per `owner` where they overlap or touch.
+/// As join_ranges, joining overlapping or touching ranges only within each owner.
 fn join_copy_ranges(
     ranges: &mut Vec<(usize, usize, usize)>,
     more: impl IntoIterator<Item = (usize, usize, usize)>,
 ) {
+    let before = ranges.len();
     ranges.extend(more.into_iter().filter(|r| r.1 < r.2));
-    ranges.sort_unstable();
-    let mut out: Vec<(usize, usize, usize)> = Vec::with_capacity(ranges.len());
-    for &(owner, from, to) in ranges.iter() {
-        match out.last_mut() {
-            Some(last) if last.0 == owner && from <= last.2 => last.2 = last.2.max(to),
-            _ => out.push((owner, from, to)),
-        }
+    if ranges.len() == before {
+        return;
     }
-    *ranges = out;
+    ranges.sort_unstable();
+    ranges.dedup_by(|next, last| {
+        if next.0 != last.0 || next.1 > last.2 {
+            return false;
+        }
+        last.2 = last.2.max(next.2);
+        true
+    });
+}
+
+#[test]
+fn flight_ranges_merge_in_place_and_preserve_alias_owners() {
+    let mut spans = Vec::with_capacity(16);
+    let mut owners = Vec::with_capacity(16);
+    let storage = (spans.as_ptr(), owners.as_ptr());
+    for batch in [
+        &[(1, 8, 11), (0, 5, 9), (1, 2, 4), (1, 2, 4)][..],
+        &[(1, 4, 8), (1, 3, 5), (1, 15, 17), (2, 3, 3), (0, 20, 1)],
+        &[],
+    ] {
+        join_ranges(&mut spans, batch.iter().map(|&(_, a, b)| (a, b)));
+        join_copy_ranges(&mut owners, batch.iter().copied());
+    }
+    assert_eq!(spans, [(2, 11), (15, 17)]);
+    assert_eq!(owners, [(0, 5, 9), (1, 2, 11), (1, 15, 17)]);
+    assert_eq!(storage, (spans.as_ptr(), owners.as_ptr()));
 }
 
 /// Whether anything is in the air.
@@ -12735,7 +12761,7 @@ fn copy_on_graphics() -> bool {
             if progress.is_empty() && fault_va.is_none() {
                 text.push_str(
                     "; no list was in flight and no page fault: the device was removed outside our command \
-                     lists (on NVIDIA check the shader heap: larp.exe nv-profile)",
+                     lists (on NVIDIA check the shader heap: ZonX.exe nv-profile)",
                 );
             }
             let mut plain = crumbs.pHeadAutoBreadcrumbNode;
@@ -16469,7 +16495,7 @@ impl Meter {
             self.caption = Some(buffer);
         }
         let Some(caption) = &self.caption else { return };
-        let text = format!(" | LarpCity {} {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame", build_name());
+        let text = format!(" | {} {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame", build_name());
         let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,
@@ -19402,7 +19428,7 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
-            w!("larp"),
+            w!("ZonX"),
             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
             CW_USEDEFAULT,
             CW_USEDEFAULT,

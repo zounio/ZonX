@@ -59,9 +59,28 @@ struct Opt {
     /// The environment's value, when a variable fixes the option: its text
     /// and the number.
     env: Option<(String, f64)>,
+    /// The launch value used by Reset when a live launcher option is edited.
+    launch: Pick,
 }
 
 impl Opt {
+    fn allow_live_override(&mut self, live: bool) {
+        let Some((_, value)) = self.env.as_ref() else { return };
+        if !matches!(self.def.key, "frame_rate" | "upscaler" | "upscaler_mode"
+            | "upscaler_sharpening" | "antilag2")
+            || matches!(self.when(live), When::Start(_))
+        {
+            return;
+        }
+        // A custom numeric launch value must also be exactly restorable.
+        if let Some(i) = self.def.choices.iter().position(|c| (c.value - value).abs() < 1e-6) {
+            self.launch = Some(i);
+            self.running = Some(i);
+            self.wanted = Some(i);
+            self.env = None;
+        }
+    }
+
     /// The number this run writes, if any.
     fn written(&self) -> Option<f64> {
         self.env
@@ -108,6 +127,7 @@ impl Opt {
     fn display_text(&self, pick: Pick) -> String {
         match pick {
             Some(i) => display_choice(self.def.target, self.def.choices[i].text),
+            None if let Some(i) = self.launch => format!("Launcher ({})", self.display_text(Some(i))),
             None if let Some(ours) = self.def.target.layer_default() => {
                 let default_word = larp_core::i18n::text("menu.value.default");
                 let ours_label = match self.def.target {
@@ -814,6 +834,7 @@ pub fn load(path: PathBuf) {
             running: None,
             queued: None,
             title: None,
+            launch: None,
             env: env(def),
         })
         .collect();
@@ -1520,7 +1541,7 @@ mod tests {
                     running: pick,
                     queued: None,
                     title: None,
-                    env: None,
+                    launch: None, env: None,
                 }],
                 menu: menu::Menu::default(),
                 manager: None,

@@ -1,4 +1,4 @@
-﻿# cnf-ports build: the AMD-fixes build (amd-fixes-on-e976492) + switches ported from the cnf-extras package
+# cnf-ports build: the AMD-fixes build (amd-fixes-on-e976492) + switches ported from the cnf-extras package
 # (branch cnf-ports). Same translator as the AMD-fixes build, so it shares cache\ and shader-replace\.
 # Each switch below can be turned off alone by putting a # in front of its line.
 # (branch amd-fixes-on-e976492): bin\larp-amdfix.exe with its own cache\ and bin\shader-replace\
@@ -15,15 +15,15 @@ param([switch]$Intro, [switch]$SeriesS, [switch]$CpuSample, [switch]$Prewarm, [s
 $ErrorActionPreference = 'Stop'
 $bin = $PSScriptRoot
 $here = Split-Path -Parent $bin
-$larp = Join-Path $bin 'larp.exe'
+$larp = Join-Path $bin 'ZonX.exe'
 if ($Setup) {
     $flags = @($PSBoundParameters.Keys | Where-Object { $_ -ne 'Setup' -and $PSBoundParameters[$_] } | ForEach-Object { "-$_" })
-    $launcher = Join-Path $here 'Launch Larp.exe'
+    $launcher = Join-Path $here 'Launch ZonX.exe'
     if ($flags.Count) { Start-Process -FilePath $launcher -ArgumentList $flags -WindowStyle Normal }
     else { Start-Process -FilePath $launcher -WindowStyle Normal }
     return
 }
-. (Join-Path $bin 'sunset.ps1')
+. (Join-Path $bin 'zonx.ps1')
 
 $gameFile = Join-Path $here 'game-dir.txt'
 if (-not (Test-Path $gameFile)) { throw 'no game-dir.txt: run configure.cmd first' }
@@ -250,7 +250,7 @@ $env:LARP_MESH_WAVE32 = '1'
 # Route small/heap buffer copies onto the graphics queue to eliminate cross-queue SDMA/WDDM fence stalls.
 $env:LARP_COPY_ON_GRAPHICS = '1'
 
-Set-SunsetOptions
+Set-ZonXOptions
 $logs = Join-Path $here 'logs'
 New-Item -ItemType Directory -Force $env:LARP_CACHE_DIR, $env:LARP_DATA_DIR, $logs | Out-Null
 
@@ -262,7 +262,7 @@ function Invoke-LarpPrewarm {
         $prewarmArgs += @('--scan', "`"$archive`"")
     }
     Write-Host "Prewarming shaders & pipelines into $env:LARP_CACHE_DIR (pass -NoPrewarm to skip)..."
-    Set-SunsetStatus 'warming'
+    Set-ZonXStatus 'warming'
     $warm = Start-Process -FilePath $larp -ArgumentList $prewarmArgs `
         -WorkingDirectory $here -NoNewWindow -Wait -PassThru `
         -RedirectStandardOutput $prewarmLog -RedirectStandardError "$prewarmLog.err"
@@ -314,17 +314,16 @@ $args_ += '--'
 if (-not $Intro) { $args_ += '-skipToIIS' }
 Write-Host ''
 Write-Host '  ==============================================' -ForegroundColor Magenta
-Write-Host '     Z o n X   1 . 0 . 3' -ForegroundColor Cyan
-Write-Host '     faster under the hood' -ForegroundColor Yellow
+Write-Host '     ZonX 1.2' -ForegroundColor Cyan
 Write-Host '  ==============================================' -ForegroundColor Magenta
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, stream budget $($opt['stream_budget'])"
 Write-Host "log:  $log"
-Set-SunsetStatus 'starting'
+Set-ZonXStatus 'starting'
 $p = Start-Process -FilePath $larp -ArgumentList $args_ -NoNewWindow -PassThru `
     -RedirectStandardOutput $log -RedirectStandardError "$log.err"
 $null = $p.Handle
-Set-SunsetStatus 'running'
+Set-ZonXStatus 'running'
 $p.WaitForExit()
 Get-Content "$log.err" | Add-Content $log
 Remove-Item -LiteralPath "$log.err"

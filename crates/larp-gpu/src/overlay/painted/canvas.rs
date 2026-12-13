@@ -1,13 +1,12 @@
 // Ported from the author's own panel (crates/darner-gpu/src/host/blend.rs, their Darner branch).
-//! Our F3 panel as the user drew it: two translucent bars over the picture, Windows'
-//! own fonts (Segoe UI, and a narrow Bahnschrift where asked for, smoothed), drawn into a premultiplied RGBA picture on the processor and
+//! The F9 panels use Windows fonts drawn into premultiplied RGBA on the CPU and
 //! blended over the swap chain's buffer by a small pixel program (the panel of `hud.rs` used to
 //! be copied over the picture, which cannot be translucent).
 
 use std::cell::RefCell;
 
-/// How much larger the figures (Bahnschrift) are drawn than the size asked.
-pub(crate) const FIGURES: f32 = 1.18;
+/// Match figure and label sizes for the Segoe UI family.
+pub(crate) const FIGURES: f32 = 1.0;
 
 /// A premultiplied RGBA picture (bytes R, G, B, A).
 pub(crate) struct Canvas {
@@ -20,8 +19,7 @@ pub(crate) struct Canvas {
     pub k: f32,
 }
 
-/// A text's face: Segoe UI, or Windows' own Bahnschrift, semibold and a little narrow (Segoe UI
-/// where Windows has not got it).
+/// UI font and the semibold variant used for figures.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum Face {
     #[default]
@@ -33,8 +31,8 @@ impl Face {
     /// The name Windows knows it by, and gives back.
     fn name(self) -> &'static str {
         match self {
-            Face::Plain => "Verdana",
-            Face::Names => "Bahnschrift SemiBold Condensed",
+            Face::Plain => "Segoe UI",
+            Face::Names => "Segoe UI Semibold",
         }
     }
 }
@@ -43,6 +41,7 @@ impl Face {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Align {
     Left,
+    Right,
 }
 
 impl Canvas {
@@ -57,7 +56,7 @@ impl Canvas {
     }
 
     /// `color` at `alpha` over what is there, at one pixel.
-    fn put(&mut self, x: i32, y: i32, [r, g, b]: [u8; 3], alpha: f32) {
+    pub(super) fn put(&mut self, x: i32, y: i32, [r, g, b]: [u8; 3], alpha: f32) {
         if x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 || alpha <= 0.0 {
             return;
         }
@@ -85,7 +84,7 @@ impl Canvas {
         align: Align,
         text: &str,
     ) -> f32 {
-        // (Bahnschrift's condensed figures look smaller than Verdana's labels at one size.)
+        // Both weights use the same type scale.
         let size = if weight >= 600 && size <= 18.0 * self.k {
             size * FIGURES
         } else {
@@ -94,7 +93,7 @@ impl Canvas {
         let Some(found) = GDI.with(|g| {
             let mut g = g.borrow_mut();
             let g = g.get_or_insert_with(Gdi::new);
-            // (As the settings menu: figures and headings in Bahnschrift, the rest in Verdana.)
+
             g.choose(if weight >= 600 {
                 Face::Names
             } else {
@@ -107,19 +106,11 @@ impl Canvas {
         let (w, h, mask) = (found.0, found.1, &found.2);
         let x0 = match align {
             Align::Left => x,
+            Align::Right => x - w as f32,
         }
         .round() as i32;
-        // (Bahnschrift's letters sit higher in their cell: the same middle as Segoe UI's.)
-        let lower = if narrow_here(if weight >= 600 {
-            Face::Names
-        } else {
-            self.face
-        }) {
-            size * 0.08
-        } else {
-            0.0
-        };
-        let y0 = (y + lower).round() as i32;
+        if alpha <= 0.0 { return w as f32; }
+        let y0 = y.round() as i32;
         // A dark halo first (below and to the right, and a lighter one on the other sides), so that
         // small text reads over a bright picture and over a grey one (no backdrop).
         let off = (size / 14.0).round().max(1.0) as i32;
@@ -131,6 +122,7 @@ impl Canvas {
             (0, -off, [0u8, 0, 0], 0.30 * alpha),
             (0, 0, color, alpha),
         ] {
+            if (dx != 0 || dy != 0) && super::super::panels::opacity() > 0.65 { continue; }
             for yy in 0..h {
                 for xx in 0..w {
                     let m = mask[(yy * w + xx) as usize];
@@ -147,16 +139,6 @@ impl Canvas {
         }
         w as f32
     }
-}
-
-/// Whether this thread's GDI draws `face` in one of Bahnschrift's.
-fn narrow_here(face: Face) -> bool {
-    face != Face::Plain
-        && GDI.with(|g| {
-            g.borrow()
-                .as_ref()
-                .is_some_and(|g| g.found.get(&face) == Some(&true))
-        })
 }
 
 fn is_digit(unit: u16) -> bool {

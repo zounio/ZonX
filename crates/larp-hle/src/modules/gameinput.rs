@@ -592,6 +592,23 @@ fn menu_poll_state(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> (u32, 
     (held, pad_buttons, raw_vks)
 }
 
+#[test]
+fn f10_keeps_keyboard_navigation_and_search_when_pad_owns_gameplay() {
+    use crate::settings as menu;
+    let activity = PadActivity::new();
+    let pad = PadState { buttons: VIEW | MENU, ..Default::default() };
+    activity.observe(0, &pad, 1);
+    assert!(!activity.maps_keys(mouse::ControlsMode::Pad, true, 2));
+    assert!(!activity.maps_keys(mouse::ControlsMode::Auto, true, 2));
+    let pads = [Some(PadState::default()), None, None, None];
+    for (vk, action) in [(0x79, menu::TOGGLE), (0x28, menu::DOWN), (0x0d, menu::CONFIRM), (0x1b, menu::BACK)] {
+        let keys = [KeyState { virtual_key: vk, ..Default::default() }];
+        assert_eq!(menu_poll_state(&pads, &keys), (action, 0, vec![vk]));
+    }
+    let find = [0xa2, b'F'].map(|virtual_key| KeyState { virtual_key, ..Default::default() });
+    assert_eq!(menu_poll_state(&pads, &find).2, [0xa2, b'F']);
+}
+
 /// The settings menu's share of a poll (`crate::settings`): the actions
 /// held on the host's pads and keyboard. While the menu takes the input
 /// the title gets pads at rest and no keys.

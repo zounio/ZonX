@@ -12,14 +12,8 @@
 
 use std::path::Path;
 
-/// The release this executable was built as (`LARP_BUILD` at compile time),
-/// or "dev".
-pub fn build_name() -> &'static str {
-    match option_env!("LARP_BUILD") {
-        Some(name) if !name.trim().is_empty() => name.trim(),
-        _ => "dev",
-    }
-}
+/// Use the same build name as the game window and in-game overlays.
+pub use larp_gpu::build_name;
 
 /// The source commit `build.rs` found (`LARP_COMMIT`, else git's), or
 /// "unknown".
@@ -37,6 +31,8 @@ fn flavor(build: &str) -> &'static str {
     let has = |word: &str| name.split(|c: char| !c.is_ascii_alphanumeric()).any(|part| part == word);
     if name == "dev" {
         "a development build, not a release"
+    } else if has("zonx") {
+        "Windows x64"
     } else if has("amd") {
         "AMD build"
     } else if has("linux") {
@@ -50,7 +46,7 @@ fn flavor(build: &str) -> &'static str {
 
 /// `larp ...`: the build's name, its release line and its commit.
 fn larp_line(build: &str, commit: &str) -> String {
-    format!("larp           build {build} ({}), commit {commit}", flavor(build))
+    format!("ZonX           build {build} ({}), commit {commit}", flavor(build))
 }
 
 /// `exe ...`: the program's size and SHA-256, to compare with a release's
@@ -59,9 +55,9 @@ fn exe_line(exe: Option<(u64, [u8; 32])>) -> String {
     match exe {
         Some((bytes, hash)) => {
             let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
-            format!("exe            larp.exe {bytes} bytes, SHA-256 {hex}")
+            format!("exe            ZonX.exe {bytes} bytes, SHA-256 {hex}")
         }
-        None => "exe            larp.exe could not be read for its SHA-256".to_owned(),
+        None => "exe            ZonX.exe could not be read for its SHA-256".to_owned(),
     }
 }
 
@@ -359,6 +355,7 @@ mod tests {
 
     #[test]
     fn the_build_names_its_release_line() {
+        assert_eq!(flavor("ZonX 1.2"), "Windows x64");
         assert_eq!(flavor("v1.3.0-amd"), "AMD build");
         assert_eq!(flavor("v1.2.6-rc.2-AMD"), "AMD build");
         assert_eq!(flavor("linux-v1.3.0"), "Linux build");
@@ -390,8 +387,8 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "larp           build v1.3.0-amd (AMD build), commit 0123456789ab",
-                "exe            larp.exe 3 bytes, SHA-256 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                "ZonX           build v1.3.0-amd (AMD build), commit 0123456789ab",
+                "exe            ZonX.exe 3 bytes, SHA-256 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
                 "os             Windows 10.0 build 26100",
                 "cpu            AMD Ryzen 7 7800X3D 8-Core Processor, 16 logical processors",
                 "memory         32768 MB of RAM; commit limit 40960 MB (RAM and page file)",
@@ -431,8 +428,8 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "larp           build dev (a development build, not a release), commit unknown",
-                "exe            larp.exe could not be read for its SHA-256",
+                "ZonX           build dev (a development build, not a release), commit unknown",
+                "exe            ZonX.exe could not be read for its SHA-256",
                 "os             version unknown",
                 "cpu            model unknown",
                 "memory         unknown",

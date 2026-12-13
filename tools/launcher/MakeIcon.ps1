@@ -12,7 +12,7 @@ using System.IO;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
-public static class SunsetMark {
+public static class ZonXMark {
     static PointF[] Points(params int[] xy) {
         var p=new PointF[xy.Length/2];
         for(int i=0;i<p.Length;i++)p[i]=new PointF(xy[2*i],xy[2*i+1]);
@@ -69,4 +69,4 @@ public static class SunsetMark {
     }
 }
 "@
-[SunsetMark]::Write((Join-Path $PSScriptRoot 'zx.ico'))
+[ZonXMark]::Write((Join-Path $PSScriptRoot 'zx.ico'))

@@ -2451,7 +2451,7 @@ fn map_route(wheel_only: bool, message: u32) -> MapRoute {
 }
 
 #[cfg(windows)]
-fn should_hide_pad_cursor(message: u32, lparam: isize, foreground: bool) -> bool {
+fn foreground_client_cursor(message: u32, lparam: isize, foreground: bool) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
     message == wm::WM_SETCURSOR && foreground && (lparam as u16) == wm::HTCLIENT as u16
 }
@@ -2486,35 +2486,58 @@ fn client_norm(hwnd: windows_sys::Win32::Foundation::HWND, lparam: isize) -> Opt
     Some(((x / w).clamp(0.0, 1.0), (y / h).clamp(0.0, 1.0)))
 }
 
-/// Routes mouse clicks and wheel notches to the F10 settings overlay while it
-/// is open (and not listening for a key rebind). Returns `true` when consumed
-/// so clicks/scrolls do not leak to the title window.
+/// Opening with a pad and closing by keyboard need not generate any motion.
+/// Refresh the client cursor on the window thread without waiting on it.
+#[cfg(windows)]
+pub(crate) fn refresh_menu_cursor() {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    let hwnd = larp_gpu::presentation_hwnd();
+    let mut point = POINT::default();
+    let mut rc = RECT::default();
+    // SAFETY: local output buffers. No pointers are passed in the posted message.
+    unsafe {
+        if !hwnd.is_null() && wm::GetForegroundWindow() == hwnd
+            && wm::GetCursorPos(&mut point) != 0 && ScreenToClient(hwnd, &mut point) != 0
+            && wm::GetClientRect(hwnd, &mut rc) != 0
+            && (rc.left..rc.right).contains(&point.x) && (rc.top..rc.bottom).contains(&point.y)
+        {
+            wm::PostMessageW(hwnd, wm::WM_SETCURSOR, hwnd as usize, wm::HTCLIENT as isize);
+        }
+    }
+}
+
+/// F10 gets client clicks and the wheel in every gameplay input mode.
 #[cfg(windows)]
 fn dispatch_f10_mouse(
     hwnd: windows_sys::Win32::Foundation::HWND,
     message: u32,
     wparam: usize,
     lparam: isize,
-) -> bool {
+) {
     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    if REBIND_CAPTURING.load(Ordering::Relaxed) {
+        let vk = match message {
+            wm::WM_LBUTTONDOWN => 0x01,
+            wm::WM_RBUTTONDOWN => 0x02,
+            wm::WM_MBUTTONDOWN => 0x04,
+            wm::WM_XBUTTONDOWN if wparam >> 16 == 1 => 0x05,
+            wm::WM_XBUTTONDOWN if wparam >> 16 == 2 => 0x06,
+            _ => return,
+        };
+        REBIND_MOUSE_VK.store(vk, Ordering::Relaxed);
+        return;
+    }
     match message {
         wm::WM_LBUTTONDOWN => {
             if let Some((nx, ny)) = client_norm(hwnd, lparam) {
                 crate::settings::on_mouse_click(nx, ny);
-                return true;
             }
-            false
         }
-        wm::WM_RBUTTONDOWN => {
-            crate::settings::on_mouse_right_click();
-            true
-        }
-        wm::WM_MOUSEWHEEL => {
-            let delta = ((wparam >> 16) as u16) as i16;
-            crate::settings::on_mouse_wheel(delta);
-            true
-        }
-        _ => false,
+        wm::WM_RBUTTONDOWN => crate::settings::on_mouse_right_click(),
+        wm::WM_MOUSEWHEEL => crate::settings::on_mouse_wheel((wparam >> 16) as i16),
+        _ => {}
     }
 }
 
@@ -2530,15 +2553,47 @@ pub fn handle_window_message(
     };
     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
+    // The overlay owns input before gameplay mode selection, including pad-only
+    // sessions. GameInput polls the physical keyboard independently of maps_keys.
+    let menu_open = crate::settings::is_open();
+    if menu_open {
+        clear_menu_mouse();
+        if CAPTURED.load(Ordering::Relaxed) {
+            set_capture(hwnd, false);
+            MENU_CAPTURE.store(MENU_CAP_OPEN, Ordering::Relaxed);
+        } else if MENU_CAPTURE.load(Ordering::Relaxed) == MENU_CAP_F10_PENDING {
+            MENU_CAPTURE.store(MENU_CAP_OPEN, Ordering::Relaxed);
+        }
+        if matches!(message, wm::WM_KEYDOWN | wm::WM_CHAR) {
+            // Navigation and search use GameInput's foreground key snapshot.
+            return true;
+        }
+        if matches!(message, wm::WM_SETCURSOR
+            | wm::WM_LBUTTONDOWN | wm::WM_RBUTTONDOWN | wm::WM_MBUTTONDOWN
+            | wm::WM_XBUTTONDOWN | wm::WM_MOUSEWHEEL)
+        {
+            if hwnd.is_null() || unsafe { wm::GetForegroundWindow() != hwnd } {
+                return false;
+            }
+            if message == wm::WM_SETCURSOR {
+                if !foreground_client_cursor(message, lparam, true) {
+                    return false;
+                }
+                // A pad session can have a null client cursor.
+                unsafe { wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW)) };
+                return true;
+            }
+            // Don't latch clicks into gameplay, including during rebind.
+            dispatch_f10_mouse(hwnd, message, wparam, lparam);
+            return true;
+        }
+    }
     if !mnk_enabled() {
         if CAPTURED.load(Ordering::Relaxed) {
             set_capture(hwnd, false);
         }
-        if crate::settings::is_open() && !REBIND_CAPTURING.load(Ordering::Relaxed) {
-            return dispatch_f10_mouse(hwnd, message, wparam, lparam);
-        }
         let foreground = !hwnd.is_null() && unsafe { wm::GetForegroundWindow() == hwnd };
-        if should_hide_pad_cursor(message, lparam, foreground) {
+        if foreground_client_cursor(message, lparam, foreground) {
             unsafe { wm::SetCursor(std::ptr::null_mut()) };
             return true;
         }
@@ -2564,26 +2619,6 @@ pub fn handle_window_message(
     } else {
         crate::mapmouse::is_map_active()
     };
-    let menu_open = crate::settings::is_open();
-    if menu_open {
-        clear_menu_mouse();
-        if CAPTURED.load(Ordering::Relaxed) {
-            set_capture(hwnd, false);
-            MENU_CAPTURE.store(MENU_CAP_OPEN, Ordering::Relaxed);
-        } else if MENU_CAPTURE.load(Ordering::Relaxed) == MENU_CAP_F10_PENDING {
-            MENU_CAPTURE.store(MENU_CAP_OPEN, Ordering::Relaxed);
-        }
-        if !REBIND_CAPTURING.load(Ordering::Relaxed)
-            && matches!(
-                message,
-                wm::WM_LBUTTONDOWN | wm::WM_RBUTTONDOWN | wm::WM_MOUSEWHEEL
-            )
-            // The fork's one window: clicks count while it is in front.
-            && unsafe { wm::GetForegroundWindow() == hwnd }
-        {
-            return dispatch_f10_mouse(hwnd, message, wparam, lparam);
-        }
-    }
     if !menu_open && matches!(message, wm::WM_LBUTTONDOWN | wm::WM_RBUTTONDOWN | wm::WM_MBUTTONDOWN | wm::WM_XBUTTONDOWN | wm::WM_MOUSEWHEEL)
         && unsafe { wm::GetForegroundWindow() == hwnd }
     {
@@ -2677,13 +2712,6 @@ pub fn handle_window_message(
             false
         }
         wm::WM_LBUTTONDOWN => {
-            if REBIND_CAPTURING.load(Ordering::Relaxed) {
-                REBIND_MOUSE_VK.store(0x01, Ordering::Relaxed);
-                return true;
-            }
-            if menu_open {
-                return false;
-            }
             if !CAPTURED.load(Ordering::Relaxed) && super::maps_keys() && !MENU_OPEN_HINT.load(Ordering::Relaxed) {
                 MENU_RELEASED.store(false, Ordering::Relaxed);
                 MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
@@ -2699,10 +2727,6 @@ pub fn handle_window_message(
             false
         }
         wm::WM_RBUTTONDOWN => {
-            if REBIND_CAPTURING.load(Ordering::Relaxed) {
-                REBIND_MOUSE_VK.store(0x02, Ordering::Relaxed);
-                return true;
-            }
             MOUSE_BUTTONS.fetch_or(MB_RIGHT, Ordering::Relaxed);
             MOUSE_CLICK_LATCH.fetch_or(MB_RIGHT, Ordering::Relaxed);
             false
@@ -2712,10 +2736,6 @@ pub fn handle_window_message(
             false
         }
         wm::WM_MBUTTONDOWN => {
-            if REBIND_CAPTURING.load(Ordering::Relaxed) {
-                REBIND_MOUSE_VK.store(0x04, Ordering::Relaxed);
-                return true;
-            }
             MOUSE_BUTTONS.fetch_or(MB_MIDDLE, Ordering::Relaxed);
             MOUSE_CLICK_LATCH.fetch_or(MB_MIDDLE, Ordering::Relaxed);
             false
@@ -2726,15 +2746,6 @@ pub fn handle_window_message(
         }
         wm::WM_XBUTTONDOWN => {
             let hi = (wparam >> 16) as u16;
-            if REBIND_CAPTURING.load(Ordering::Relaxed) {
-                if hi == 1 {
-                    REBIND_MOUSE_VK.store(0x05, Ordering::Relaxed);
-                    return true;
-                } else if hi == 2 {
-                    REBIND_MOUSE_VK.store(0x06, Ordering::Relaxed);
-                    return true;
-                }
-            }
             if hi == 1 {
                 MOUSE_BUTTONS.fetch_or(MB_X1, Ordering::Relaxed);
                 MOUSE_CLICK_LATCH.fetch_or(MB_X1, Ordering::Relaxed);
@@ -3825,11 +3836,11 @@ mod tests {
     #[cfg(windows)]
     fn gamepad_cursor_hides_only_over_foreground_client_area() {
         use windows_sys::Win32::UI::WindowsAndMessaging as wm;
-        assert!(should_hide_pad_cursor(wm::WM_SETCURSOR, wm::HTCLIENT as isize, true));
-        assert!(!should_hide_pad_cursor(wm::WM_SETCURSOR, wm::HTCAPTION as isize, true));
-        assert!(!should_hide_pad_cursor(wm::WM_SETCURSOR, wm::HTLEFT as isize, true));
-        assert!(!should_hide_pad_cursor(wm::WM_SETCURSOR, wm::HTCLIENT as isize, false));
-        assert!(!should_hide_pad_cursor(wm::WM_MOUSEMOVE, wm::HTCLIENT as isize, true));
+        assert!(foreground_client_cursor(wm::WM_SETCURSOR, wm::HTCLIENT as isize, true));
+        assert!(!foreground_client_cursor(wm::WM_SETCURSOR, wm::HTCAPTION as isize, true));
+        assert!(!foreground_client_cursor(wm::WM_SETCURSOR, wm::HTLEFT as isize, true));
+        assert!(!foreground_client_cursor(wm::WM_SETCURSOR, wm::HTCLIENT as isize, false));
+        assert!(!foreground_client_cursor(wm::WM_MOUSEMOVE, wm::HTCLIENT as isize, true));
     }
 
     fn ks(vk: u8) -> KeyState {

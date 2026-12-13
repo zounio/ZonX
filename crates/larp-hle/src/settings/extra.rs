@@ -897,7 +897,7 @@ mod tests {
         std::fs::create_dir_all(&settings_path).unwrap();
         let opts = larp_game::settings::SETTINGS
             .iter()
-            .map(|def| super::super::Opt { def, wanted: None, running: None, queued: None, title: None, env: None })
+            .map(|def| super::super::Opt { def, wanted: None, running: None, queued: None, title: None, launch: None, env: None })
             .collect();
         let mut s = State {
             path: settings_path.clone(),
@@ -946,7 +946,7 @@ mod tests {
                 running: wanted,
                 queued: None,
                 title: None,
-                env: None,
+                launch: None, env: None,
             });
         }
         let mut s = State {

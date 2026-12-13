@@ -67,7 +67,8 @@ static HEAP: larp_gpu::Counting<mimalloc::MiMalloc> = larp_gpu::Counting(mimallo
 #[derive(Parser)]
 #[command(
     name = "larp",
-    version,
+    display_name = "ZonX",
+    version = header::build_name().trim_start_matches("ZonX "),
     about = "Run an Xbox Series title natively on Windows"
 )]
 struct Cli {

@@ -93,7 +93,7 @@ fn invalidate_mouse_layout() {
 /// should step back without dismissing the top-level F10 overlay.
 fn in_subview(s: &State) -> bool {
     if !classic(s) {
-        s.menu.look.in_category || s.menu.look.ask_reset || s.menu.look.choosing.is_some()
+        s.menu.look.searching() || s.menu.look.in_category || s.menu.look.ask_reset || s.menu.look.choosing.is_some()
     } else {
         s.menu.edit.is_some()
     }
@@ -350,7 +350,7 @@ pub(super) fn reset_all_opts(s: &mut State) -> Option<String> {
     }
 }
 
-/// Sunset is the default. Keep the classic panel for explicit preferences and the GDI fallback.
+/// The sidebar is the default. Keep the classic panel for explicit preferences and the GDI fallback.
 pub(super) fn classic(s: &State) -> bool {
     value(s, "style").as_deref() == Some("classic")
 }
@@ -537,6 +537,9 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
 /// [`input_with_state`] under the state's lock.
 fn input_locked(s: &mut State, held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
     let now = Instant::now();
+    let search = if s.menu.open && !classic(s) && !raw_vks.is_empty() {
+        super::look::search_keys(s, raw_vks, &s.menu.last_vks)
+    } else { None };
     s.menu.last_pad_buttons = pad_buttons;
     s.menu.last_vks.clear();
     s.menu.last_vks.extend_from_slice(raw_vks);
@@ -666,12 +669,17 @@ fn input_locked(s: &mut State, held: u32, pad_buttons: u32, raw_vks: &[u8]) -> b
             close(s);
         } else {
             mouse::cancel_shortcuts();
+            for opt in &mut s.opts {
+                opt.allow_live_override(s.live);
+            }
             s.menu.open = true;
             s.menu.look.pad = LAST_FROM_PAD.load(Ordering::Relaxed);
             s.menu.wheel_rem = 0;
             clear_mouse_queue();
             invalidate_mouse_layout();
             super::set_menu_open(true);
+            #[cfg(windows)]
+            mouse::refresh_menu_cursor();
             s.menu.swallow = None;
             show(s);
         }
@@ -703,7 +711,10 @@ fn input_locked(s: &mut State, held: u32, pad_buttons: u32, raw_vks: &[u8]) -> b
         }
         _ => {}
     }
-    let mut dirty = false;
+    let mut dirty = super::look::update_search(s, search);
+    if s.menu.look.searching() {
+        act &= UP | DOWN | LEFT | RIGHT | CONFIRM | BACK;
+    }
     if act != 0 {
         act_on(s, act);
         invalidate_mouse_layout();
@@ -863,6 +874,7 @@ fn classic_mouse_click(s: &mut State, nx: f32, ny: f32) -> bool {
 
 pub(super) fn close(s: &mut State) {
     s.menu.open = false;
+    s.menu.look.stop_search();
     s.menu.look.choosing = None;
     s.menu.look.in_category = false;
     s.menu.look.ask_reset = false;
@@ -870,6 +882,8 @@ pub(super) fn close(s: &mut State) {
     clear_mouse_queue();
     invalidate_mouse_layout();
     super::set_menu_open(false);
+    #[cfg(windows)]
+    mouse::refresh_menu_cursor();
     s.menu.edit = None;
     s.menu.rebind = None;
     s.menu.rebind_swallow = None;
@@ -1213,6 +1227,7 @@ fn act_on_controls(s: &mut State, act: u32) {
 /// once, queued for the title's frame reset, or left for the next start, as its kind says. When it takes effect.
 fn stage_opt_change(opt: &mut super::Opt, file: &mut file::File, live: bool, to: Pick) -> String {
     let def = opt.def;
+    let to = to.or(opt.launch);
     opt.wanted = to;
     if def.target.kept() {
         let text = to.map_or("default", |i| def.choices[i].text);
@@ -1243,6 +1258,49 @@ fn stage_opt_change(opt: &mut super::Opt, file: &mut file::File, live: bool, to:
     }
 }
 
+// Keep the launcher's explicit choices in sync, including the values that
+// launch.ps1 would otherwise reapply on every start. Preserve unrelated keys.
+fn launcher_choice(opt: &super::Opt) -> Option<(&'static str, String)> {
+    let pick = opt.wanted.or(opt.launch)?;
+    let choice = &opt.def.choices[pick];
+    let (key, value) = match opt.def.key {
+        "frame_rate" => ("FRAME_RATE", choice.text.to_owned()),
+        "upscaler" => ("UPSCALER", choice.text.to_owned()),
+        "upscaler_mode" => ("UPSCALER_SCALE", choice.text.to_owned()),
+        "upscaler_sharpening" => ("SHARPENING", choice.value.to_string()),
+        "antilag2" => ("ANTILAG2", choice.text.to_owned()),
+        _ => return None,
+    };
+    Some((key, value))
+}
+
+fn update_preferences(path: &std::path::Path, changes: &[(&str, String)]) -> std::io::Result<()> {
+    let old = match std::fs::read_to_string(path) {
+        Ok(v) => v,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let mut lines: Vec<_> = old.trim_start_matches('\u{feff}').lines().filter(|line| {
+        !line.split_once('=').is_some_and(|(key,_)| changes.iter().any(|(k,_)| k.eq_ignore_ascii_case(key.trim())))
+    }).map(str::to_owned).collect();
+    lines.extend(changes.iter().map(|(key, value)| format!("{key}={value}")));
+    save(path, &(lines.join("\r\n") + "\r\n"))
+}
+
+fn sync_launcher(s: &mut State, indices: impl Iterator<Item=usize>) {
+    if !std::env::var("ZONX_UI_TOKEN").is_ok_and(|t| t.len() == 32 && t.bytes().all(|b| b.is_ascii_hexdigit())) {
+        return;
+    }
+    let Some(data) = std::env::var_os("LARP_DATA_DIR").map(std::path::PathBuf::from) else { return };
+    let Some(root) = data.parent() else { return };
+    if !s.path.starts_with(&data) || !root.join("bin/zonx.ps1").is_file() { return; }
+    let changes: Vec<_> = indices.filter_map(|o| launcher_choice(&s.opts[o])).collect();
+    if !changes.is_empty() && let Err(e) = update_preferences(&root.join("launcher.ini"), &changes) {
+        tracing::warn!("F10 could not update launcher preferences: {e}");
+        s.menu.note = Some("Could not save these changes to launcher.ini".into());
+    }
+}
+
 /// Applies a batch of option changes, writes the settings file once, and
 /// forwards every live/queued update identically to [`change`]. Returns how
 /// many options changed.
@@ -1270,6 +1328,7 @@ pub(super) fn change_many(s: &mut State, changes: &[(usize, Pick)]) -> usize {
             Err(e) => format!("not written to {} ({e})", s.path.display()),
         }
     };
+    sync_launcher(s, changes.iter().map(|&(i,_)| i));
     println!("settings       menu: applied {changed} batched option changes; {saved}");
     changed
 }
@@ -1292,11 +1351,12 @@ pub(super) fn change(s: &mut State, o: usize, to: Pick) {
     } else {
         "for this session, not saved".to_owned()
     };
+    sync_launcher(s, std::iter::once(o));
     println!(
         "settings       menu: {} {} -> {}, {when}; {saved}",
         def.key,
         was,
-        s.opts[o].text(to)
+        s.opts[o].text(s.opts[o].wanted)
     );
 }
 
@@ -1855,6 +1915,46 @@ pub fn reset_frame(why: &'static str) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn launcher_overrides_require_live_support_and_save_the_selected_value() {
+        for (key, value, live, unlocked) in [
+            ("frame_rate", 60., true, true), ("frame_rate", 60., false, false),
+            ("frame_rate", 87., true, false), ("weather_fix", 1., true, false),
+            ("resolution", 0., true, false), ("antilag2", 1., true, true),
+            ("upscaler_sharpening", 0.4, true, true),
+        ] {
+            let def = larp_game::settings::SETTINGS.iter().find(|d| d.key == key).unwrap();
+            let mut opt = super::super::Opt { def, wanted: None, running: None, queued: None,
+                title: None, launch: None, env: Some((value.to_string(), value)) };
+            opt.allow_live_override(live);
+            assert_eq!(opt.launch.is_some(), unlocked, "{key}");
+            assert_eq!(opt.written(), Some(value));
+            if unlocked && key == "frame_rate" {
+                let mut file = file::File::parse("frame_rate = 30");
+                let before = file.text();
+                stage_opt_change(&mut opt, &mut file, live, Some(3));
+                assert_eq!(opt.queued, Some(Some(3)));
+                assert_eq!(launcher_choice(&opt), Some(("FRAME_RATE", "120".into())));
+                assert!(file.text().contains("120"));
+                stage_opt_change(&mut opt, &mut file, live, None);
+                assert_eq!(opt.queued, Some(opt.launch));
+                assert_ne!(file.text(), before);
+                assert!(file.text().contains("60"));
+                QUEUED.store(false, std::sync::atomic::Ordering::Release);
+            }
+        }
+    }
+
+    #[test]
+    fn launcher_autosave_preserves_other_choices() {
+        let path = std::env::temp_dir().join(format!("zonx-options-{}.ini", std::process::id()));
+        std::fs::write(&path, "CONTROLS=pad\nUPSCALER=FSR\nSHARPENING=0.1\n").unwrap();
+        update_preferences(&path, &[("SHARPENING", "0.5".into()), ("UPSCALER_SCALE", "balanced".into())]).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(text.lines().collect::<Vec<_>>(), ["CONTROLS=pad", "UPSCALER=FSR", "SHARPENING=0.5", "UPSCALER_SCALE=balanced"]);
+    }
+
     fn test_state(dir: &std::path::Path) -> State {
         std::fs::create_dir_all(dir).unwrap();
         let settings_path = dir.join("settings.ini");
@@ -1869,7 +1969,7 @@ mod tests {
                 running: None,
                 queued: None,
                 title: None,
-                env: None,
+                launch: None, env: None,
             })
             .collect();
         State {
@@ -2260,13 +2360,65 @@ mod dialog_cap_tests {
             file: super::super::file::File::parse(""),
             opts: larp_game::settings::SETTINGS
                 .iter()
-                .map(|def| super::super::Opt { def, wanted: None, running: None, queued: None, title: None, env: None })
+                .map(|def| super::super::Opt { def, wanted: None, running: None, queued: None, title: None, launch: None, env: None })
                 .collect(),
             menu,
             manager: None,
             live: false,
             applied: false,
         }
+    }
+
+    #[test]
+    fn search_input_owns_reset_and_section_shortcuts_until_escape() {
+        let _guard = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut menu = Menu::default();
+        menu.open = true;
+        menu.values = Some(Default::default());
+        let mut s = test_state(menu);
+        clear_mouse_queue();
+        let original = s.file.text();
+        // Ctrl+F arrives with the ordinary F action. Letters that share menu
+        // navigation and reset keys must edit the query only.
+        for (held, keys) in [
+            (RESET_ALL, &[0x11u8, 0x46][..]), (RESET_ALL, &[0x46]),
+            (PREV_PAGE, &[0x51]), (NEXT_PAGE, &[0x45]), (RESET, &[0x20]),
+        ] {
+            assert!(input_locked(&mut s, held, 0, keys));
+            assert!(input_locked(&mut s, 0, 0, &[]));
+            assert!(s.menu.look.searching());
+            assert!(!s.menu.look.ask_reset);
+        }
+        assert!(input_locked(&mut s, BACK, 0, &[0x1b]));
+        assert!(s.menu.open && !s.menu.look.searching());
+        assert_eq!(s.file.text(), original);
+        close(&mut s);
+    }
+
+    #[test]
+    fn controller_open_can_switch_to_keyboard_and_mouse_then_return_to_pad() {
+        let _guard = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut menu = Menu::default();
+        menu.values = Some(Default::default());
+        let mut s = test_state(menu);
+        from_pad(true);
+        assert!(input_locked(&mut s, TOGGLE, 3, &[]));
+        assert!(s.menu.open && s.menu.look.pad);
+        assert!(input_locked(&mut s, 0, 0, &[]));
+        on_mouse_wheel(-120);
+        assert!(input_locked(&mut s, 0, 0, &[]));
+        assert!(!s.menu.look.pad);
+        assert_eq!(s.menu.look.tab, 1);
+        assert!(input_locked(&mut s, CONFIRM, 0, &[0x0d]));
+        assert!(s.menu.look.in_category);
+        on_mouse_right_click();
+        assert!(input_locked(&mut s, 0, 0, &[]));
+        assert!(!s.menu.look.in_category);
+        assert!(input_locked(&mut s, TOGGLE, 0, &[0x79]));
+        assert!(!s.menu.open);
+        assert!(input_locked(&mut s, TOGGLE, 0, &[0x79]));
+        assert!(!input_locked(&mut s, 0, 0, &[]));
+        from_pad(false);
     }
 
     #[test]

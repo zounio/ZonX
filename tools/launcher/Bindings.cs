@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -7,7 +7,7 @@ using System.Text;
 using System.Windows.Forms;
 
 // A saved mapping replaces just its trigger during gameplay. The existing controls.ini stays intact.
-sealed partial class Sunset
+sealed partial class ZonXForm
 {
     sealed class Shortcut
     {
@@ -62,7 +62,7 @@ sealed partial class Sunset
     }
     readonly HashSet<string> disabled=new HashSet<string>();
     static string Preset(){
-        using(var reader=new StreamReader(typeof(Sunset).Assembly.GetManifestResourceStream("pc-defaults.ini")))
+        using(var reader=new StreamReader(typeof(ZonXForm).Assembly.GetManifestResourceStream("pc-defaults.ini")))
             return reader.ReadToEnd();
     }
     void InitializeBindings(){
@@ -117,7 +117,7 @@ sealed partial class Sunset
                 if((File.Exists(BindPath)?File.ReadAllText(BindPath):"")!=loadedText){
                     editNote="Bindings changed on disk. Close and reopen the editor to reload.";Invalidate();return;
                 }
-                if(comments.Count==0)comments.Add("# Sunset gameplay overrides. context.virtual key = hold milliseconds : controller buttons");
+                if(comments.Count==0)comments.Add("# ZonX gameplay overrides. context.virtual key = hold milliseconds : controller buttons");
                 File.WriteAllLines(temp,comments.Concat(maps.Select(m=>m.Line())).Concat(disabled.Select(id=>id+"=0:NONE")),new UTF8Encoding(false));
                 if(File.Exists(BindPath))File.Replace(temp,BindPath,BindPath+".bak");
                 else File.Move(temp,BindPath);
@@ -230,7 +230,7 @@ sealed partial class Sunset
     }
     // Embedded manufacturer front views. Coordinates below are in the 940 x 664 layout.
     static Bitmap LoadPad(string name){
-        using(var stream=typeof(Sunset).Assembly.GetManifestResourceStream(name))
+        using(var stream=typeof(ZonXForm).Assembly.GetManifestResourceStream(name))
         using(var source=Image.FromStream(stream))return new Bitmap(source);
     }
     static class Artwork{

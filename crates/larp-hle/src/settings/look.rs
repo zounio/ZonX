@@ -1,4 +1,4 @@
-//! Sunset settings. Up and Down browse the category sidebar or the active list.
+//! ZonX settings. Up and Down browse the category sidebar or the active list.
 //! Page keys or controller shoulders jump between sections.
 //! Confirm enters a category. Back returns to the sidebar, then closes the menu.
 //! GDI paints a centered 16:9 panel only when state changes. The classic renderer
@@ -15,9 +15,142 @@ use crate::modules::gameinput::mouse;
 use super::State;
 use super::menu::{self, BACK, CONFIRM, DOWN, LEFT, NEXT_PAGE, PREV_PAGE, RESET, RESET_ALL, RIGHT, UP};
 
+#[derive(Clone)]
+struct Destination {
+    tab: usize,
+    row: usize,
+    model: Option<usize>,
+    name: String,
+    path: String,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Finder {
+    query: String,
+    selected: usize,
+    results: Vec<Destination>,
+}
+
+impl Place {
+    pub(super) fn searching(&self) -> bool { self.search.is_some() }
+    pub(super) fn stop_search(&mut self) { self.search = None; }
+}
+
+fn search_name(s: &State, item: Item) -> String {
+    let key = match item {
+        Item::Action(i, choice) => return command_label(&s.opts[i], choice),
+        Item::Opt(i) => return menu::setting_label(s.opts[i].def).to_owned(),
+        Item::Start(i) => return t(&format!("look.start.{}.label", super::extra::STARTS[i].key)).to_owned(),
+        Item::Style => "look.menu_style.label",
+        Item::Console => "look.console.label",
+        Item::See => "look.see.label",
+        Item::Text => "look.text.label",
+        Item::Heap => "look.heap.label",
+        Item::Export => "look.share.export.label",
+        Item::Import => "look.share.import.label",
+        Item::Restart => "look.restart.label",
+        Item::FactoryReset => "look.factory_reset.label",
+        Item::KeyboardDriving => "controls.keyboard_driving.label",
+    };
+    t(key).to_owned()
+}
+
+fn find_rows(s: &State, query: String) -> Finder {
+    let lower = query.trim().to_lowercase();
+    let words: Vec<_> = lower.split_whitespace().collect();
+    let mut results = Vec::new();
+    for (tab, page) in tabs(s).iter().enumerate() {
+        for (row, item) in rows(page).into_iter().enumerate() {
+            let path = format!("{}  /  {}", t(page.name), t(page.sections[page.section_at(row)].title));
+            let name = search_name(s, item);
+            let key = match item {
+                Item::Opt(i) => s.opts[i].def.key,
+                Item::Start(i) => super::extra::STARTS[i].key,
+                _ => "",
+            };
+            let tags = format!("{name} {path} {}", key.replace('_', " ")).to_lowercase();
+            if words.iter().all(|word| tags.contains(word)) {
+                results.push(Destination {tab, row, model: None, name: name.clone(), path});
+            }
+            if !words.is_empty() && key.starts_with("spawn_") && let Item::Opt(i) = item {
+                for (index, choice) in s.opts[i].def.choices.iter().enumerate() {
+                    let model = s.opts[i].display_text(Some(index));
+                    let tags = format!("{model} {}", choice.text).to_lowercase();
+                    if words.iter().all(|word| tags.contains(word)) {
+                        results.push(Destination {tab, row, model: Some(index), name: model, path: name.clone()});
+                    }
+                }
+            }
+        }
+    }
+    if !words.is_empty() {
+        results.sort_by_key(|dest| {
+            let name = dest.name.to_lowercase();
+            if name == lower { 0 } else if name.starts_with(&lower) { 1 }
+            else if name.contains(&lower) { 2 } else { 3 }
+        });
+    }
+    Finder {query, results, selected: 0}
+}
+
+// Use rising edges from the same raw key snapshot as key binding capture.
+// Suppress menu shortcuts while typing, especially F (reset page) and Space.
+pub(super) fn search_keys(s: &State, keys: &[u8], last: &[u8]) -> Option<Finder> {
+    let rising = |vk| keys.contains(&vk) && !last.contains(&vk);
+    let ctrl = keys.iter().any(|k| matches!(*k, 0x11 | 0xa2 | 0xa3));
+    if ctrl && rising(0x46) && !s.menu.look.ask_reset {
+        return Some(find_rows(s, String::new()));
+    }
+    let search = s.menu.look.search.as_ref()?;
+    if keys.is_empty() || ctrl { return None; }
+    let mut query = search.query.clone();
+    for &k in keys {
+        if last.contains(&k) { continue; }
+        match k {
+            8 => { query.pop(); }
+            0x20 | 0x30..=0x39 | 0x41..=0x5a if query.len() < 48 => query.push(char::from(k).to_ascii_lowercase()),
+            0x60..=0x69 if query.len() < 48 => query.push(char::from(k-0x60+b'0')),
+            _ => {}
+        }
+    }
+    (query != search.query).then(|| find_rows(s, query))
+}
+
+pub(super) fn update_search(s: &mut State, next: Option<Finder>) -> bool {
+    if let Some(search) = next {
+        s.menu.note = None;
+        s.menu.look.pad = false;
+        s.menu.look.search = Some(search);
+        return true;
+    }
+    false
+}
+
+fn find_action(s: &mut State, act: u32) {
+    let Some(find) = s.menu.look.search.as_mut() else { return };
+    let n = find.results.len();
+    if act & BACK != 0 {
+        s.menu.look.stop_search();
+    } else if act & CONFIRM != 0 && let Some(dest) = find.results.get(find.selected).cloned() {
+        // Navigation only. A second, deliberate input applies a value or spawns a vehicle.
+        s.menu.look.stop_search();
+        s.menu.look.tab = dest.tab;
+        s.menu.look.row.resize(tabs(s).len(), 0);
+        s.menu.look.row[dest.tab] = dest.row;
+        s.menu.look.in_category = true;
+        s.menu.look.choosing = dest.model;
+    } else if n > 0 {
+        if act & UP != 0 { find.selected = (find.selected + n - 1) % n; }
+        if act & DOWN != 0 { find.selected = (find.selected + 1) % n; }
+        if act & LEFT != 0 { find.selected = find.selected.saturating_sub(7); }
+        if act & RIGHT != 0 { find.selected = (find.selected + 7).min(n-1); }
+    }
+}
+
 /// Where the cursor is in the new look.
 #[derive(Default)]
 pub(super) struct Place {
+    search: Option<Finder>,
     pub(super) tab: usize,
     pub(super) in_category: bool,
     /// Per tab: the row picked (an index into the tab's rows).
@@ -36,6 +169,7 @@ impl Place {
         self.tab = 0;
         self.in_category = false;
         self.row.clear();
+        self.search = None;
         self.ask_reset = false;
         self.choosing = None;
     }
@@ -45,6 +179,8 @@ impl Place {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Item {
     Opt(usize),
+    /// A one-shot command. The second index identifies its exact action.
+    Action(usize, usize),
     Style,
     Console,
     See,
@@ -86,25 +222,24 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                 "look.section.output",
                 &["+display_mode", "resolution", "frame_rate", "sync_interval", "+stretch"],
             ),
-            ("look.section.image", &["gamma", "exposure"]),
-            ("look.section.hdr", &["hdr", "hdr_paper_white", "hdr_peak_nits"]),
-            ("look.section.effects", &["vignette", "film_grain", "lens_flares", "depth_of_field", "dark_edges"]),
-            ("look.section.blur", &["motion_blur", "motion_blur_limit", "motion_blur_scale"]),
+            ("look.section.image", &["gamma", "exposure", "hdr", "hdr_paper_white", "hdr_peak_nits"]),
+            ("look.section.effects", &["vignette", "film_grain", "lens_flares", "depth_of_field", "dark_edges",
+                "motion_blur", "motion_blur_limit", "motion_blur_scale"]),
         ],
     ),
     (
         "look.tab.graphics",
         &[
-            ("look.section.detail", &["+graphics_preset", "texture_detail", "taa"]),
-            ("look.section.upscaler", &["upscaler", "scaling_mode", "upscaler_mode", "upscaler_sharpening"]),
+            ("look.section.detail", &["+graphics_preset", "texture_detail", "taa",
+                "upscaler", "scaling_mode", "upscaler_mode", "upscaler_sharpening"]),
             ("look.section.population", &["crowd_density", "traffic_density", "weather_fix"]),
         ],
     ),
     (
         "look.tab.performance",
         &[
-            ("look.section.generation", &["frame_generation", "frame_generator", "+fg_backend", "+mfg_unlocker"]),
-            ("look.section.latency", &["reflex", "antilag2"]),
+            ("look.section.generation", &["frame_generation", "frame_generator", "+fg_backend", "+mfg_unlocker",
+                "antilag2", "reflex"]),
             ("look.section.memory", &["+stream_budget", "+card_budget", "*heap", "nvapi_cvv"]),
         ],
     ),
@@ -114,9 +249,8 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.mouse", &["+sensitivity", "+invert_y", "+wheel_invert"]),
             (
                 "look.section.camera",
-                &["first_person", "first_person_fov", "first_person_vehicle_fov", "fov_third_on_foot", "fov_third_vehicle", "+vehicle_auto_center"],
+                &["first_person", "first_person_fov", "first_person_vehicle_fov", "fov_third_on_foot", "fov_third_vehicle", "+vehicle_auto_center", "*keyboard_driving"],
             ),
-            ("look.section.vehicle", &["*keyboard_driving"]),
             ("look.section.pad", &["+controls", "+prompts", "+ds_triggers", "+ds_trigger_strength", "+ds_lightbar", "+ds_haptics", "+haptics_gain"]),
         ],
     ),
@@ -133,10 +267,10 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     (
         "look.tab.cheats",
         &[
-            ("look.section.weather", &["weather", "weather_frozen"]),
-            ("look.section.clock", &["clock", "clock_paused", "time_scale"]),
-            ("look.section.player", &["player", "invincible", "infinite_stamina", "no_ragdoll", "infinite_ammo"]),
-            ("setting.wanted.label", &["wanted", "never_wanted"]),
+            ("look.section.world_time", &["weather", "weather_frozen", "clock", "clock_paused", "time_scale"]),
+            ("look.section.player_police", &[
+                "player", "wanted", "never_wanted", "invincible", "infinite_stamina", "no_ragdoll", "infinite_ammo",
+            ]),
             ("look.section.vehicle", &["vehicle", "vehicle_invincible", "bulletproof_tyres", "seatbelt"]),
             (
                 "look.section.spawn",
@@ -419,6 +553,21 @@ fn catalogue(s: &State, cheats: bool) -> Vec<Tab> {
             .map(|(i, _)| Item::Opt(i))
             .collect();
         tab.sections.push(Section { title: "look.section.other", items });
+        for section in &mut tab.sections {
+            let mut rows = Vec::new();
+            for item in section.items.drain(..) {
+                if let Item::Opt(i) = item && matches!(s.opts[i].def.key, "player" | "vehicle") {
+                    rows.extend((0..s.opts[i].def.choices.len()).map(|choice| Item::Action(i, choice)));
+                } else {
+                    // A shortcut to the existing zero-star command, beside the level picker.
+                    if let Item::Opt(i) = item && s.opts[i].def.key == "wanted" {
+                        rows.push(Item::Action(i, 0));
+                    }
+                    rows.push(item);
+                }
+            }
+            section.items = rows;
+        }
     }
 
     let untested_start = tabs.len();
@@ -480,12 +629,79 @@ fn t(key: &str) -> &str {
     larp_core::i18n::text(key)
 }
 
-/// The new look's share of a press: `act`, the actions pressed or repeating.
+// Momentary actions have no inherited value. Map visible rows directly
+// to the actual choices. Persistent preferences keep their automatic option.
+fn momentary(opt: &super::Opt) -> bool {
+    !opt.def.target.kept() && opt.def.target.layer_default() == Some("none")
+}
+
+fn switch_state(opt: &super::Opt) -> Option<bool> {
+    let [off, on] = opt.def.choices else { return None };
+    if off.text != "off" || on.text != "on" || opt.env.is_some() { return None; }
+    match opt.wanted {
+        Some(i) => Some(i == 1),
+        None => match opt.def.target.layer_default() {
+            Some("off") => Some(false),
+            Some("on") => Some(true),
+            _ => opt.title.and_then(|v| {
+                if v == on.value { Some(true) } else if v == off.value { Some(false) } else { None }
+            }),
+        },
+    }
+}
+
+const PAGE_SIZE: usize = 14;
+
+fn page_step(index: usize, count: usize, back: bool) -> usize {
+    let pages = count.div_ceil(PAGE_SIZE);
+    if pages < 2 { return index; }
+    let next = (index / PAGE_SIZE + if back { pages - 1 } else { 1 }) % pages;
+    (next * PAGE_SIZE + index % PAGE_SIZE).min(count - 1)
+}
+
+fn value_label(opt: &super::Opt) -> String {
+    if momentary(opt) {
+        let n = opt.def.choices.len();
+        if opt.def.key == "wanted" {
+            return format!("1–{}", n.saturating_sub(1));
+        }
+        if opt.def.key.starts_with("spawn_") {
+            return larp_core::i18n::format("look.models", &[&n]);
+        }
+        return format!("{}  ·  {n}", t("look.options"));
+    }
+    let display = opt.display_text(None);
+    if let Some((_, detail)) = display.split_once(" (")
+        && let Some(inner) = detail.strip_suffix(')')
+    {
+        return inner.to_owned();
+    }
+    t("look.auto").to_owned()
+}
+
+fn command_label(opt: &super::Opt, choice: usize) -> String {
+    if opt.def.key == "wanted" && choice == 0 {
+        return t("look.clear_wanted").into();
+    }
+    let text = opt.display_text(Some(choice));
+    let mut chars = text.chars();
+    chars.next().map(|ch| ch.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
+}
+
 /// How many values a row has and the index of the one it has, in the order
 /// the help lists them; none for a row whose value is not chosen here.
 fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
     match *item {
-        Item::Opt(o) if s.opts[o].env.is_none() => Some((s.opts[o].def.choices.len() + 1, menu::index(s.opts[o].wanted))),
+        Item::Opt(o) if s.opts[o].env.is_none() => {
+            let opt = &s.opts[o];
+            if opt.def.key == "wanted" {
+                Some((opt.def.choices.len() - 1, opt.wanted.unwrap_or(1).saturating_sub(1)))
+            } else if momentary(opt) || opt.launch.is_some() {
+                Some((opt.def.choices.len(), opt.wanted.unwrap_or(0)))
+            } else {
+                Some((opt.def.choices.len() + 1, menu::index(opt.wanted)))
+            }
+        }
         Item::Style => Some((2, usize::from(menu::classic(s)))),
         Item::Text => Some((TEXTS.len(), TEXTS.iter().position(|t| t.0 == text_size(s).0).unwrap_or(0))),
         Item::Heap => {
@@ -504,6 +720,9 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
 fn set_to(s: &mut State, item: Item, to: usize) {
     match item {
         Item::Opt(o) => {
+            // Zero is the independent Clear command. Picker row zero means one star.
+            let to = to + usize::from(momentary(&s.opts[o]) || s.opts[o].launch.is_some())
+                + usize::from(s.opts[o].def.key == "wanted");
             if menu::index(s.opts[o].wanted) != to || !s.opts[o].def.target.kept() {
                 menu::change(s, o, menu::pick(to));
             }
@@ -533,12 +752,16 @@ fn set_to(s: &mut State, item: Item, to: usize) {
             }
         }
         Item::KeyboardDriving => menu::set_keyboard_driving(s, to != 0),
-        Item::Restart | Item::FactoryReset | Item::Export | Item::Import => {}
+        Item::Action(..) | Item::Restart | Item::FactoryReset | Item::Export | Item::Import => {}
     }
 }
 
 /// The new look's share of a press: `act`, the actions pressed or repeating.
 pub(super) fn act_on(s: &mut State, act: u32) {
+    if s.menu.look.searching() {
+        find_action(s, act);
+        return;
+    }
     let tabs = tabs(s);
     let n = tabs.len();
     s.menu.look.row.resize(n, 0);
@@ -554,7 +777,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         if act & CONFIRM != 0 {
             for item in &list {
                 match *item {
-                    Item::Opt(o) if s.opts[o].env.is_none() => menu::change(s, o, None),
+                    Item::Opt(o) if s.opts[o].env.is_none() && s.opts[o].def.target.kept() => menu::change(s, o, None),
                     Item::Text => menu::set_value(s, "text", None),
                     Item::See => menu::set_see(s, menu::SEE_DEFAULT),
                     // The preset row is an action and the panel shown is what F9 shows now, not settings.
@@ -577,10 +800,14 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             s.menu.look.choosing = None;
             return;
         };
-        if act & UP != 0 {
-            s.menu.look.choosing = Some((k + n - 1) % n);
-        } else if act & DOWN != 0 {
-            s.menu.look.choosing = Some((k + 1) % n);
+        if n == 0 || k >= n {
+            s.menu.look.choosing = None;
+        } else if act & (NEXT_PAGE | PREV_PAGE) != 0 {
+            s.menu.look.choosing = Some(page_step(k, n, act & PREV_PAGE != 0));
+        } else if act & (UP | DOWN | LEFT | RIGHT) != 0 {
+            let delta = if n > 7 && act & (LEFT | RIGHT) != 0 { 7 } else { 1 };
+            let next = if act & (UP | LEFT) != 0 { (k + n - delta) % n } else { (k + delta) % n };
+            s.menu.look.choosing = Some(next);
         } else if act & CONFIRM != 0 {
             s.menu.look.choosing = None;
             set_to(s, list[at], k);
@@ -615,13 +842,18 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         s.menu.look.row[tab] = (at + list.len() - 1) % list.len();
     } else if act & DOWN != 0 {
         s.menu.look.row[tab] = (at + 1) % list.len();
-    } else if act & RESET_ALL != 0 {
+    } else if act & RESET_ALL != 0 && tabs[tab].name != "look.tab.cheats" {
         s.menu.look.ask_reset = true;
+    } else if act & (CONFIRM | LEFT | RIGHT) != 0
+        && let Some(&Item::Opt(o)) = list.get(at)
+        && let Some(on) = switch_state(&s.opts[o])
+    {
+        menu::change(s, o, Some(usize::from(!on)));
     } else if act & CONFIRM != 0
         && let Some((n, now)) = list.get(at).and_then(|i| values_of(s, i))
         && n > 2
     {
-        s.menu.look.choosing = Some(now);
+        s.menu.look.choosing = Some(now.min(n - 1));
     } else if act & (LEFT | RIGHT | CONFIRM | RESET) != 0 {
         let back = act & LEFT != 0;
         match list.get(at) {
@@ -722,17 +954,24 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                     menu::set_keyboard_driving(s, to != 0);
                 }
             }
+            Some(&Item::Action(o, choice)) => {
+                if act & CONFIRM != 0 {
+                    menu::change(s, o, Some(choice));
+                    s.menu.note = Some(format!("{}  ·  Requested", command_label(&s.opts[o], choice)));
+                }
+            }
             Some(&Item::Opt(o)) => match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
                 Some(var) => s.menu.note = Some(larp_core::i18n::format("menu.note.fixed_by_env", &[&var.trim_start_matches("LARP_")])),
                 None if act & RESET != 0 => menu::change(s, o, None),
                 // An action is not stepped through (each step would act):
                 // its list opens, as with Enter.
-                None if !s.opts[o].def.target.kept() => s.menu.look.choosing = Some(menu::index(s.opts[o].wanted)),
+                None if !s.opts[o].def.target.kept() => {
+                    s.menu.look.choosing = values_of(s, &Item::Opt(o)).map(|(_, current)| current);
+                }
                 None => {
-                    let count = s.opts[o].def.choices.len() + 1;
-                    let now = menu::index(s.opts[o].wanted);
+                    let Some((count, now)) = values_of(s, &Item::Opt(o)) else { return };
                     let next = if back { (now + count - 1) % count } else { (now + 1) % count };
-                    menu::change(s, o, menu::pick(next));
+                    set_to(s, Item::Opt(o), next);
                 }
             },
             None => {}
@@ -747,7 +986,11 @@ pub(super) fn act_on(s: &mut State, act: u32) {
 enum Control {
     /// Off or on, as a switch.
     Switch(bool),
-    /// One of a list: the value, its place ("2 / 5") and both arrows.
+    /// A single press triggers a command directly.
+    Run,
+    /// Opens a list of actions without applying anything while browsing.
+    Browse,
+    /// One of a list, with optional left and right shortcuts.
     Choice,
 }
 
@@ -766,6 +1009,8 @@ struct Line {
 /// painting (at the present) needs nothing of it.
 #[derive(Clone)]
 struct View {
+    search: Option<Finder>,
+    cheats: bool,
     in_category: bool,
     sony: bool,
     timing: Option<&'static str>,
@@ -988,6 +1233,10 @@ fn view(s: &State) -> View {
                     pending,
                 }
             }
+            Item::Action(o, choice) => Line {
+                label: command_label(&s.opts[o], choice), value: t("look.run").into(), values: Vec::new(),
+                control: Control::Run, dim: false, pending: false,
+            },
             Item::Opt(o) => {
                 let opt = &s.opts[o];
                 let label = menu::setting_label(opt.def).to_owned();
@@ -1000,18 +1249,22 @@ fn view(s: &State) -> View {
                         dim: true,
                         pending: false,
                     },
+                    None if momentary(opt) => Line {
+                        label,
+                        value: value_label(opt),
+                        values: Vec::new(),
+                        control: Control::Browse,
+                        dim: false,
+                        pending: false,
+                    },
                     None => {
-                        let values: Vec<String> = std::iter::once(opt.display_text(None))
+                        let values: Vec<String> = std::iter::once(value_label(opt))
                             .chain((0..opt.def.choices.len()).map(|i| opt.display_text(Some(i))))
                             .collect();
-                        let texts: Vec<&str> = opt.def.choices.iter().map(|c| c.text).collect();
-                        let control = match opt.wanted {
-                            Some(i) if texts == ["off", "on"] => Control::Switch(i == 1),
-                            _ => Control::Choice,
-                        };
+                        let control = switch_state(opt).map_or(Control::Choice, Control::Switch);
                         let pending = needs_restart(item);
                         let values: Vec<String> = values.into_iter().enumerate().map(|(j, v)| with_size(s, opt, j.checked_sub(1), v)).collect();
-                        let value = with_size(s, opt, opt.wanted, opt.display_text(opt.wanted));
+                        let value = values[menu::index(opt.wanted)].clone();
                         Line { label, value, values, control, dim: unused(s, opt), pending }
                     }
                 }
@@ -1136,21 +1389,30 @@ fn view(s: &State) -> View {
                 notes,
             )
         }
+        Some(&Item::Action(o, choice)) => (
+            command_label(&s.opts[o], choice),
+            if s.opts[o].def.key == "wanted" {
+                t("look.clear_wanted_help").into()
+            } else {
+                "Press once to run this action. Press again to repeat.".into()
+            },
+            Vec::new(), Vec::new(),
+        ),
         Some(&Item::Opt(o)) => {
             let opt = &s.opts[o];
-            // The default named for whose it is: the game's or the layer's.
-            let layer = opt.def.target.layer_default().is_some();
-            let short = larp_core::i18n::text(if layer { "menu.value.default" } else { "menu.value.title" });
-            let shown = opt.display_text(None);
-            let whose = t(if layer { "look.default.layer_name" } else { "look.default.title_name" });
-            // "Default (Larp): DLSS ...", the value known after a colon.
-            let detail = shown.strip_prefix(short).map(str::trim).and_then(|d| d.strip_prefix('(')).and_then(|d| d.strip_suffix(')'));
-            let default_text = match detail {
-                Some(d) if !d.is_empty() => format!("{whose}: {d}"),
-                _ => whose.to_owned(),
-            };
-            let mut options = vec![(with_size(s, opt, None, default_text), opt.wanted.is_none())];
-            options.extend((0..opt.def.choices.len()).map(|i| (with_size(s, opt, Some(i), opt.display_text(Some(i))), opt.wanted == Some(i))));
+            let mut options = Vec::new();
+            if !momentary(opt) && opt.launch.is_none() {
+                let key = if opt.def.target.layer_default().is_some() { "look.default.layer_name" } else { "look.default.title_name" };
+                let fallback = value_label(opt);
+                let name = if !opt.def.target.kept() || fallback == t(key) || fallback == t("look.auto") {
+                    fallback
+                } else {
+                    format!("{}  ·  {fallback}", t(key))
+                };
+                options.push((with_size(s, opt, None, name), opt.wanted.is_none()));
+            }
+            let start = usize::from(opt.def.key == "wanted");
+            options.extend((start..opt.def.choices.len()).map(|i| (with_size(s, opt, Some(i), opt.display_text(Some(i))), !momentary(opt) && opt.wanted == Some(i))));
             let mut notes = Vec::new();
             if matches!(opt.def.key, "scaling_mode" | "upscaler_mode") {
                 let (w, h) = output_size(s);
@@ -1173,11 +1435,6 @@ fn view(s: &State) -> View {
                     notes.push(format!("{}\t{running}", super::file::when_localized(when)));
                 }
             }
-            if opt.env.is_none() && opt.def.target.kept() {
-                // What the first value, the default, is.
-                let key = if opt.def.target.layer_default().is_some() { "look.default.layer" } else { "look.default.title" };
-                notes.push(format!("	{}", t(key)));
-            }
             if s.manager.is_none() && opt.def.target.in_block() {
                 notes.push(t("menu.status.no_hooks").to_owned());
             }
@@ -1186,8 +1443,17 @@ fn view(s: &State) -> View {
         None => (String::new(), String::new(), Vec::new(), Vec::new()),
     };
     if UNTESTED_LAYOUT.iter().any(|(name, _)| *name == tabs[tab].name) {
-        notes.push(format!("\t{}", t("menu.page_about.untested")));
+        notes.insert(0, "Warning! Only change advanced graphics settings if you understand what they do.".into());
     }
+    let select_key = match list.get(at) {
+        Some(Item::Action(..)) => "look.run",
+        Some(Item::Opt(o)) if momentary(&s.opts[*o]) => {
+            if s.menu.look.choosing.is_none() { "look.browse" }
+            else if s.opts[*o].def.key.starts_with("spawn_") { "look.spawn" }
+            else { "look.foot.select" }
+        }
+        _ => "look.foot.select",
+    };
     let foot_note = match &s.menu.note {
         Some(note) => Some(note.clone()),
         None if tabs[tab].name == "look.tab.cheats" => Some(t("look.session").to_owned()),
@@ -1195,6 +1461,8 @@ fn view(s: &State) -> View {
         None => None,
     };
     View {
+        search: s.menu.look.search.clone(),
+        cheats: tabs[tab].name == "look.tab.cheats",
         timing,
         in_category: s.menu.look.in_category,
         sony: s.menu.look.pad && sony_prompts(),
@@ -1230,7 +1498,7 @@ fn view(s: &State) -> View {
             buttons: [
                 (upper(t("look.foot.reset_all"), chinese), 'Y'),
                 (upper(t("look.foot.reset_default"), chinese), 'X'),
-                (upper(t("look.foot.select"), chinese), 'A'),
+                (upper(t(select_key), chinese), 'A'),
                 (upper(t("look.foot.back"), chinese), 'B'),
             ],
             reset_title: upper(t("look.reset.title"), chinese),
@@ -1346,6 +1614,8 @@ struct RowHit {
 /// text sizes, languages, and ultrawide aspect-squeeze ratios.
 #[derive(Clone, Debug, Default)]
 struct LookHitMap {
+    find: Option<HitRect>,
+    results: Vec<(usize, HitRect)>,
     ask_reset: bool,
     reset_yes: Option<HitRect>,
     reset_no: Option<HitRect>,
@@ -1353,6 +1623,8 @@ struct LookHitMap {
     sections: Vec<(usize, HitRect)>,
     rows: Vec<RowHit>,
     options: Vec<(usize, HitRect)>,
+    pages: Vec<(u32, HitRect)>,
+    picker: Option<(usize, usize)>,
     foot_buttons: Vec<(char, HitRect)>,
 }
 
@@ -1386,7 +1658,24 @@ pub(super) fn on_mouse_click(s: &mut State, nx: f32, ny: f32) -> bool {
     let Some(map) = HIT_MAP.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
         return false;
     };
+    click_picture(s, &map, px, py)
+}
+
+fn click_picture(s: &mut State, map: &LookHitMap, px: f32, py: f32) -> bool {
     s.menu.look.pad = false;
+    if let Some(search) = s.menu.look.search.as_mut() {
+        if let Some((i,_)) = map.results.iter().find(|(_,r)| r.contains(px,py)) {
+            search.selected = *i;
+            find_action(s, CONFIRM);
+        } else if !map.find.is_some_and(|r| r.contains(px,py)) {
+            find_action(s, BACK);
+        }
+        return true;
+    }
+    if !s.menu.look.ask_reset && map.find.is_some_and(|r| r.contains(px,py)) {
+        let find = find_rows(s, String::new());
+        return update_search(s, Some(find));
+    }
     if map.ask_reset || s.menu.look.ask_reset {
         if map.reset_yes.is_some_and(|r| r.contains(px, py)) {
             act_on(s, CONFIRM);
@@ -1427,6 +1716,14 @@ pub(super) fn on_mouse_click(s: &mut State, nx: f32, ny: f32) -> bool {
     }
     let list = rows(&tabs_vec[tab]);
     let at = s.menu.look.row[tab].min(list.len().saturating_sub(1));
+    // Ignore stale picker hits after a page/row change or a double click.
+    if map.picker != s.menu.look.choosing.map(|_| (tab, at)) { return false; }
+    for &(action, rect) in &map.pages {
+        if rect.contains(px, py) {
+            act_on(s, action);
+            return true;
+        }
+    }
     for &(opt_idx, rect) in &map.options {
         if rect.contains(px, py) {
             if let Some(&item) = list.get(at) {
@@ -1468,7 +1765,9 @@ pub(super) fn on_mouse_click(s: &mut State, nx: f32, ny: f32) -> bool {
                 act_on(s, RIGHT);
                 return true;
             }
-            if r.switch.is_some_and(|sw| sw.contains(px, py)) || was_selected {
+            let opens_list = values_of(s, &list[r.row_index]).is_some_and(|(count, _)| count > 2)
+                || matches!(list[r.row_index], Item::Opt(o) if momentary(&s.opts[o]));
+            if matches!(list[r.row_index], Item::Action(..)) || r.switch.is_some_and(|sw| sw.contains(px, py)) || was_selected || opens_list {
                 act_on(s, CONFIRM);
                 return true;
             }
@@ -1914,30 +2213,31 @@ fn draw_control(
     label_end: f32,
     yes_no: (&str, &str),
 ) {
-    let ink = if picked { INK } else if dim { DIM } else { WHITE };
+    let ink = if dim { DIM } else if picked { IVORY } else { WHITE };
     let chevron_h = geo.s(17.0);
     match control {
         Control::Switch(on) => {
             // The word, then the switch at the right.
-            let (x, wd, ht) = (geo.x(875.0), geo.s(61.0), geo.s(28.0));
-            let track = if on && picked { INK } else if on { PINK } else if picked { (0xB9, 0xA6, 0xBE) } else { (0x8F, 0x7B, 0x96) };
+            let (x, wd, ht) = (geo.x(arrow_right - 55.0), geo.s(61.0), geo.s(28.0));
+            let track = if on { PINK } else { (96, 95, 116) };
             c.capsule(x, mid - ht / 2.0, wd, ht, track);
             let r = ht / 2.0 - geo.s(3.0);
             let cx = if on { x + wd - ht / 2.0 } else { x + ht / 2.0 };
-            c.disc(cx, mid, r, IVORY);
-            c.text_right(geo.x(855.0), mid, if on { yes_no.0 } else { yes_no.1 }, font, ink);
+            c.disc(cx, mid, r, WHITE);
+            c.text_right(geo.x(arrow_right - 78.0), mid, if on { yes_no.0 } else { yes_no.1 }, font, ink);
+        }
+        Control::Run => {
+            c.text_right(geo.x(arrow_right), mid, value, font, if picked { PINK } else { WHITE });
+        }
+        Control::Browse => {
+            let end = geo.x(arrow_right - 35.0);
+            c.text_right(end, mid, value, font, if picked { IVORY } else { LILAC });
+            c.chevron(geo.x(arrow_right), mid, chevron_h, true, PINK);
         }
         Control::Choice => {
-            // As Darner's: the value, its place in the list ("1 / 4"), then both arrows at the right.
-            let left = geo.x(arrow_right - 36.0);
+            let left = geo.x(arrow_right - 54.0);
             let right = geo.x(arrow_right);
-            let at = values.iter().position(|v| v == value);
-            let mut end = geo.x(855.0);
-            if let (Some(i), true) = (at, values.len() > 1) {
-                let count = format!("{}  /  {}", i + 1, values.len());
-                c.text_right(end, mid, &count, font, ink);
-                end -= c.width(&count, font) + geo.s(26.0);
-            }
+            let end = if values.len() > 1 { left - geo.s(42.0) } else { right };
             let room = (end - label_end - geo.s(20.0)).max(geo.s(40.0));
             let shown = c.fitted(value, font, room);
             c.text_right(end, mid, &shown, font, ink);
@@ -2028,12 +2328,11 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
     let mut c = Canvas::new(w, h, v.chinese)?;
     let k = (w as f32 / 1920.0).min(h as f32 / 1080.0) * 0.90;
     let geo = Geo { k, ox: (w as f32 - 1920.0 * k) / 2.0, oy: (h as f32 - 1080.0 * k) / 2.0, text: v.text };
-    // Sunset. Fill the three surfaces by scanline, leaving the game visible at the edges.
+    // Fill the three surfaces by scanline, leaving the game visible at the edges.
     let alpha = (255.0 * (1.0 - f32::from(v.see) / 100.0)).round().max(1.0) as u8;
     let left = geo.x(0.0).max(0.0) as usize;
     let right = (geo.x(1920.0) as usize).min(w as usize);
     let rail = geo.x(286.0) as usize;
-    let info = geo.x(1284.0) as usize;
     for (y, row) in c.px().chunks_exact_mut(w as usize * 4).enumerate() {
         let inside = (geo.y(0.0)..geo.y(1080.0)).contains(&(y as f32));
         let body = (geo.y(106.0)..geo.y(962.0)).contains(&(y as f32));
@@ -2044,8 +2343,6 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
                 [38, 30, 31, alpha]
             } else if x < rail {
                 [24, 17, 17, alpha]
-            } else if x >= info {
-                [35, 26, 26, alpha]
             } else {
                 [30, 20, 19, alpha]
             };
@@ -2057,23 +2354,27 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
     let heading_font = (HEAD_FACE, geo.px(29.0), 600);
     let label_font = (BODY_FACE, geo.px(24.0), 500);
     let help_font = (BODY_FACE, geo.px(23.0), 400);
-    let help_strong = (BODY_FACE, geo.px(23.0), 600);
     let brand = (TITLE_FACE, geo.px(40.0), 900);
     let brand_x = geo.x(34.0);
     c.text(brand_x, geo.y(53.0), "ZON", brand, WHITE);
     let suffix_x = brand_x + c.width("ZON", brand);
     c.text(suffix_x, geo.y(53.0), "X", brand, PINK);
+    let version = larp_gpu::build_name().trim_start_matches("ZonX ");
+    let version = c.fitted(version, tab_font, geo.s(108.0));
+    let version_x = suffix_x + c.width("X", brand) + geo.s(14.0);
+    c.text(version_x, geo.y(57.0), &version, tab_font, DIM);
     c.text(geo.x(310.0), geo.y(53.0), &v.title, heading_font, WHITE);
     let page_x = geo.x(310.0) + c.width(&v.title, heading_font) + geo.s(38.0);
     c.chevron(page_x, geo.y(53.0), geo.s(19.0), true, DIM);
     c.text(page_x + geo.s(35.0), geo.y(53.0), &v.tabs[v.tab].1, heading_font, IVORY);
-    c.text_right(
-        geo.x(1876.0),
-        geo.y(53.0),
-        larp_gpu::build_name().trim_start_matches("ZonX "),
-        tab_font,
-        DIM,
-    );
+    let find_rect = |x0,y0,x1,y1| HitRect::from_px(geo.x(x0), geo.y(y0), geo.x(x1), geo.y(y1), fw_px, fh_px);
+    c.capsule(geo.x(1210.0), geo.y(21.0), geo.s(675.0), geo.s(64.0), (26, 26, 39));
+    let hint = c.fitted(t("look.find"), label_font, geo.s(452.0));
+    c.text(geo.x(1242.0), geo.y(53.0), &hint, label_font, WHITE);
+    c.text_right(geo.x(1855.0), geo.y(53.0), "Ctrl + F", tab_font, IVORY);
+    if let Some(hm) = hits.as_deref_mut() {
+        hm.find = Some(find_rect(1210.0,21.0,1885.0,85.0));
+    }
     for y in [105.0, 962.0] {
         c.rect(
             geo.x(0.0),
@@ -2134,14 +2435,15 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
         arrows,
         if v.in_category { DIM } else { PINK },
     );
-    if v.in_category && v.choosing.is_none() {
+    if v.in_category && (v.choosing.is_some() || v.lines.get(v.picked).is_some_and(|l| !matches!(l.control, Control::Browse | Control::Run))) {
         c.text(geo.x(161.0), geo.y(922.0), "←   →", arrows, PINK);
     }
-    // One persistent strip for every section. Give longer translated names more space.
+    // The top strip navigates sections while the picker page arrows navigate long lists. Give longer translated names more space.
     let shortcut = if v.sony { "L1 / R1" } else if v.pad { "LB / RB" } else { "Q / E" };
     let section_font = (HEAD_FACE, geo.px(23.0), 600);
     let widths: Vec<_> = v.sections.iter().map(|name| c.width(name, section_font) + geo.s(48.0)).collect();
-    let room = geo.s(1560.0) - c.width(shortcut, tab_font);
+    let strip_hint = if v.choosing.is_some() || v.sections.len() <= 1 { "" } else { shortcut };
+    let room = geo.s(1560.0) - c.width(strip_hint, tab_font);
     let total = widths.iter().sum::<f32>().max(1.0);
     let mut x = geo.x(310.0);
     let (y0, y1) = (geo.y(113.0), geo.y(185.0));
@@ -2161,158 +2463,122 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
         }
         x += span;
     }
-    c.text_right(geo.x(1884.0), (y0 + y1) / 2.0, shortcut, tab_font, DIM);
+    c.text_right(geo.x(1884.0), (y0 + y1) / 2.0, strip_hint, tab_font, DIM);
 
-    let base_geo = geo;
-    let geo = Geo {
-        ox: geo.x(278.0),
-        ..geo
-    };
     let top = 207.0;
-    const ROWS_SHOWN: usize = 9;
-    let bottom = top + ROWS_SHOWN as f32 * 68.0;
-    let content_end = top + v.lines.len() as f32 * 68.0;
-    let first = v.picked.saturating_sub(ROWS_SHOWN - 1);
-    let scroll = first as f32 * 68.0;
-    let (lx0, lx1): (f32, f32) = (33.0, 970.0);
-    let arrow_right = 925.0;
+    let left = 316.0;
+    let right = 1882.0;
+    let arrow = right - 34.0;
     let yes_no = (t("menu.choice.on"), t("menu.choice.off"));
-    for (i, line) in v.lines.iter().enumerate().skip(first).take(ROWS_SHOWN) {
-        let y0 = top + (i - first) as f32 * 68.0;
-        let y1 = y0 + 68.0;
-        let mid = geo.y((y0 + y1) / 2.0);
-        let Line { label, value, values, control, dim, pending } = line;
-        let picked = v.in_category && i == v.picked;
-        let ink = if picked { INK } else if *dim { DIM } else { WHITE };
-        if picked {
-            c.gradient(geo.x(lx0), geo.y(y0 + 2.0), geo.x(lx1), geo.y(y1 - 2.0), PINK, (255, 162, 124));
-        } else {
-            c.rect(geo.x(lx0), geo.y(y1) - line_t, geo.x(950.0), geo.y(y1), WHITE, 0.18, false);
-        }
-        if *pending {
-            c.disc(geo.x(lx0 + 7.0), mid, geo.s(3.5), PINK);
-        }
-        let label = c.fitted(label, label_font, geo.s(520.0));
-        c.text(geo.x(lx0 + 16.0), mid, &label, label_font, ink);
-        let label_end = geo.x(lx0 + 16.0) + c.width(&label, label_font);
-        draw_control(&mut c, geo, *control, value, values, mid, arrow_right, picked, *dim, label_font, label_end, yes_no);
+    let row_h = if v.cheats && geo.text <= 1.15 { 54.0 } else { 63.0 };
+    let row_box = row_h - 5.0;
+    let rect = |x0, y0, x1, y1| HitRect::from_px(geo.x(x0), geo.y(y0), geo.x(x1), geo.y(y1), fw_px, fh_px);
+    let muted_panel = (32, 32, 45);
+    let focus_panel = (66, 45, 50);
+    let bottom = 777.0;
+    let chooser = v.choosing.filter(|&k| k < v.options.len());
+    if let Some(cursor) = chooser {
         if let Some(hm) = hits.as_deref_mut() {
-            let row_y0 = geo.y(y0 + 2.0);
-            let row_y1 = geo.y(y1 - 2.0);
-            let (left_arrow, right_arrow, switch) = match *control {
-                Control::Switch(_) => (
-                    None,
-                    None,
-                    Some(HitRect::from_px(geo.x(840.0), row_y0, geo.x(lx1), row_y1, fw_px, fh_px)),
-                ),
-                Control::Choice if values.len() > 1 => (
-                    Some(HitRect::from_px(geo.x(arrow_right - 54.0), row_y0, geo.x(arrow_right - 18.0), row_y1, fw_px, fh_px)),
-                    Some(HitRect::from_px(geo.x(arrow_right - 18.0), row_y0, geo.x(arrow_right + 22.0), row_y1, fw_px, fh_px)),
-                    None,
-                ),
-                Control::Choice => (None, None, None),
-            };
-            hm.rows.push(RowHit {
-                row_index: v.first_row + i,
-                rect: HitRect::from_px(geo.x(lx0), row_y0, geo.x(lx1), row_y1, fw_px, fh_px),
-                left_arrow,
-                right_arrow,
-                switch,
-            });
+            hm.picker = Some((v.tab, v.first_row + v.picked));
         }
-    }
-    // The counter is local to this section. Mouse hits use page-relative indices.
-    if !v.lines.is_empty() {
-        let (cf, cy) = ((BODY_FACE, geo.px(23.0), 400), geo.y(879.0));
-        let here = (v.picked + 1).to_string();
-        let rest = format!("  /  {}", v.lines.len());
-        c.text(geo.x(lx0), cy, &here, cf, WHITE);
-        let hw = c.width(&here, cf);
-        c.text(geo.x(lx0) + hw, cy, &rest, cf, DIM);
-    }
-    if let Some(timing)=v.timing {
-        c.text_right(geo.x(lx1),geo.y(879.0),timing,tab_font,PINK);
-    }
-    // More above or below: a thin light bar at the list's right, as long as the part shown.
-    let total = content_end - top;
-    if total > bottom - top + 0.5 {
-        let (bx0, bx1) = (geo.x(978.0), geo.x(985.0));
-        let shown = (bottom - top) / total;
-        let t0 = top + (bottom - top) * (scroll / total);
-        let t1 = (t0 + (bottom - top) * shown).min(bottom);
-        c.rect(bx0, geo.y(t0), bx1, geo.y(t1), WHITE, 0.3, true);
-    }
-
-    // The help on the right: the title level with the first heading, a pink line under it,
-    // then the text 39 a line.
-    let geo=base_geo;
-    let (hx0, hx1): (f32, f32) = (1316.0, 1884.0);
-    let mut hy = top;
-    let title=c.fitted(&v.help_title,heading_font,geo.s(hx1-hx0));
-    c.text(geo.x(hx0), geo.y(hy + 35.0), &title, heading_font, WHITE);
-    c.rect(geo.x(hx0), geo.y(hy + 63.0), geo.x(hx1), geo.y(hy + 63.0) + line_t, PINK, 0.9, true);
-    hy += 109.0;
-    let step = 33.0 * geo.text;
-    // Keep the focused option visible even for long descriptions and large fonts.
-    let help = c.wrap(&v.help_text, help_font, geo.s(hx1 - hx0));
-    let limit = if v.choosing.is_some() {
-        2
-    } else {
-        let reserve = if v.options.len() > 1 { 150.0 } else { 0.0 };
-        ((925.0 - hy - reserve) / step) as usize
-    };
-    for (i, line) in help.iter().take(limit).enumerate() {
-        let l = if i + 1 == limit && help.len() > limit {
-            c.fitted(&format!("{line}…"), help_font, geo.s(hx1 - hx0))
-        } else {
-            line.clone()
-        };
-        c.text(geo.x(hx0), geo.y(hy), &l, help_font, WHITE);
-        hy += step;
-    }
-    if v.options.len() > 1 {
-        hy += 18.0;
-        c.text(geo.x(hx0), geo.y(hy), &v.words.options, help_strong, WHITE);
-        hy += 40.0;
-        // A list longer than the room: the part around the one chosen (or
-        // the current one), as many as fit down to the foot.
-        let row_h = 38.0 * geo.text;
-        let reserve = if v.choosing.is_some() { 0.0 } else { step * (v.notes.len().min(3) as f32 + 1.0) };
-        let room = (((925.0 - reserve - hy) / row_h).floor() as usize + 1).max(1);
-        let focus = v.choosing.or_else(|| v.options.iter().position(|(_, current)| *current)).unwrap_or(0);
-        let first = focus.saturating_sub(room / 2).min(v.options.len().saturating_sub(room));
-        for (n, (o, current)) in v.options.iter().enumerate().skip(first).take(room) {
-            if v.choosing == Some(n) {
-                c.rect(geo.x(hx0), geo.y(hy - row_h / 2.0), geo.x(hx1), geo.y(hy + row_h / 2.0), WHITE, 0.25, true);
-                c.rect(geo.x(hx0), geo.y(hy - row_h / 2.0), geo.x(hx0 + 6.0), geo.y(hy + row_h / 2.0), PINK, 0.9, true);
-            }
-            let o=c.fitted(o,help_strong,geo.s(hx1-hx0-26.0));
-            c.text(geo.x(hx0 + 26.0), geo.y(hy), &o, if *current { help_strong } else { help_font }, if *current { IVORY } else { WHITE });
-            if let Some(hm) = hits.as_deref_mut() {
-                hm.options.push((
-                    n,
-                    HitRect::from_px(geo.x(hx0), geo.y(hy - row_h / 2.0), geo.x(hx1), geo.y(hy + row_h / 2.0), fw_px, fh_px),
-                ));
-            }
-            hy += row_h;
-        }
-    }
-    if !v.notes.is_empty() {
-        hy += 18.0;
-        for note in &v.notes {
-            // A line after a tab: plain help under the pink warning, in white.
-            let (warn, plain) = note.split_once('\t').unwrap_or((note.as_str(), ""));
-            for (part, ink, f) in [(warn, PINK, (BODY_FACE, geo.px(23.0), 400)), (plain, WHITE, help_font)] {
-                for l in c.wrap(part, f, geo.s(hx1 - hx0)) {
-                    if hy > 932.0 {
-                        break;
-                    }
-                    c.text(geo.x(hx0), geo.y(hy), &l, f, ink);
-                    hy += step;
+        let count = v.options.len();
+        let pages = count.div_ceil(PAGE_SIZE);
+        let page = cursor / PAGE_SIZE;
+        let heading = c.fitted(&v.help_title, heading_font, geo.s(1040.0));
+        c.text(geo.x(left), geo.y(244.0), &heading, heading_font, WHITE);
+        if pages > 1 {
+            let progress = format!("{}  /  {}", page + 1, pages);
+            c.text_right(geo.x(right - 97.0), geo.y(244.0), &progress, tab_font, WHITE);
+            c.text_right(geo.x(right - 278.0), geo.y(244.0), shortcut, tab_font, DIM);
+            for (x, action) in [(right - 224.0, PREV_PAGE), (right - 30.0, NEXT_PAGE)] {
+                c.capsule(geo.x(x - 27.0), geo.y(219.0), geo.s(54.0), geo.s(50.0), focus_panel);
+                c.chevron(geo.x(x), geo.y(244.0), geo.s(18.0), action == NEXT_PAGE, PINK);
+                if let Some(hm) = hits.as_deref_mut() {
+                    hm.pages.push((action, rect(x - 30.0, 215.0, x + 30.0, 273.0)));
                 }
             }
+        } else {
+            c.text_right(geo.x(right), geo.y(244.0), &v.words.options, tab_font, DIM);
+        }
+        let start = page * PAGE_SIZE;
+        let width = if count > 7 { (right - left - 18.0) / 2.0 } else { right - left };
+        for (i, (name, current)) in v.options.iter().enumerate().skip(start).take(PAGE_SIZE) {
+            let x = left + ((i - start) / 7) as f32 * (width + 18.0);
+            let y = 287.0 + ((i - start) % 7) as f32 * 68.0;
+            let focused = i == cursor;
+            let ink = if focused { INK } else if *current { IVORY } else { WHITE };
+            c.rect(geo.x(x), geo.y(y), geo.x(x + width), geo.y(y + 61.0), if focused { PINK } else { muted_panel }, 1.0, true);
+            let font = (BODY_FACE, geo.px(24.0), if focused { 700 } else { 500 });
+            let text = c.fitted(name, font, geo.s(width - 96.0));
+            c.text(geo.x(x + 24.0), geo.y(y + 30.0), &text, font, ink);
+            if *current {
+                c.text_right(geo.x(x + width - 25.0), geo.y(y + 30.0), "✓", arrows, ink);
+            }
+            if let Some(hm) = hits.as_deref_mut() {
+                hm.options.push((i, rect(x, y, x + width, y + 61.0)));
+            }
+        }
+    } else {
+        const ROWS_SHOWN: usize = 9;
+        let first = v.picked.saturating_sub(ROWS_SHOWN - 1);
+        for (i, line) in v.lines.iter().enumerate().skip(first).take(ROWS_SHOWN) {
+            let y = top + (i - first) as f32 * row_h;
+            let mid = geo.y(y + row_box * 0.5);
+            let picked = v.in_category && i == v.picked;
+            let ink = if line.dim { DIM } else { WHITE };
+            c.rect(geo.x(left), geo.y(y), geo.x(right), geo.y(y + row_box), if picked { focus_panel } else { muted_panel }, 0.96, false);
+            if picked {
+                c.rect(geo.x(left), geo.y(y), geo.x(left + 6.0), geo.y(y + row_box), PINK, 1.0, true);
+            }
+            let font = if picked { (BODY_FACE, geo.px(24.0), 700) } else { label_font };
+            let name = c.fitted(&line.label, font, geo.s(818.0));
+            c.text(geo.x(left + 26.0), mid, &name, font, ink);
+            let end = geo.x(left + 26.0) + c.width(&name, font);
+            if line.pending { c.disc(end + geo.s(12.0), mid, geo.s(4.0), PINK); }
+            draw_control(&mut c, geo, line.control, &line.value, &line.values, mid, arrow, picked, line.dim, label_font, end, yes_no);
+            if let Some(hm) = hits.as_deref_mut() {
+                let area = |a,b| rect(a, y, b, y + row_box);
+                let (left_arrow, right_arrow, switch) = match line.control {
+                    Control::Switch(_) => (None, None, Some(area(arrow - 166.0, right))),
+                    Control::Choice if line.values.len() > 1 => (
+                        Some(area(arrow - 81.0, arrow - 27.0)), Some(area(arrow - 27.0, right)), None),
+                    _ => (None, None, None),
+                };
+                hm.rows.push(RowHit { row_index: v.first_row + i, rect: area(left, right), left_arrow, right_arrow, switch });
+            }
+        }
+        if v.lines.len() > ROWS_SHOWN {
+            let unit = (bottom - top) / v.lines.len() as f32;
+            c.rect(geo.x(right + 12.0), geo.y(top + unit * first as f32), geo.x(right + 17.0),
+                geo.y(top + unit * (first + ROWS_SHOWN) as f32), PINK, 1.0, true);
         }
     }
+
+    // One persistent help area keeps descriptions and timing beside the focused setting.
+    c.rect(geo.x(left), geo.y(bottom + 8.0), geo.x(right), geo.y(bottom + 10.0), WHITE, 0.18, false);
+    let tag = v.timing.unwrap_or("");
+    let tag_width = c.width(tag, tab_font);
+    c.text_right(geo.x(right), geo.y(819.0), tag, tab_font, PINK);
+    let heading = chooser.map(|i| v.options[i].0.as_str()).unwrap_or(&v.help_title);
+    let heading = c.fitted(heading, tab_font, geo.s(right - left - 40.0) - tag_width);
+    c.text(geo.x(left), geo.y(819.0), &heading, tab_font, IVORY);
+    let detail = v.help_text.trim();
+    let help = c.wrap(detail, help_font, geo.s(right - left));
+    let dy = 30.0 * geo.text;
+    let room = if v.notes.is_empty() { 90.0 } else { 62.0 };
+    let max_lines = ((room / dy).floor() as usize).max(1);
+    let mut yy = 859.0;
+    for (i, text) in help.iter().take(max_lines).enumerate() {
+        let line = if i + 1 == max_lines && help.len() > max_lines {
+            c.fitted(&format!("{text}…"), help_font, geo.s(right - left))
+        } else { text.clone() };
+        c.text(geo.x(left), geo.y(yy), &line, help_font, WHITE);
+        yy += dy;
+    }
+    let note = v.notes.iter().map(|n| n.trim().replace('\t', "  ")).filter(|n| !n.is_empty()).collect::<Vec<_>>().join("   ·   ");
+    let font = (BODY_FACE, geo.px(20.0), 500);
+    let note = c.fitted(&note, font, geo.s(right - left));
+    c.text(geo.x(left), geo.y(932.0), &note, font, LILAC);
 
     // The foot: what the menu says, and the buttons.
     let foot_mid = geo.y(1036.0);
@@ -2320,7 +2586,8 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
     let foot_half_h = geo.s(24.0) * geo.text;
     let mut right = geo.x(1884.0);
     for (word, key) in v.words.buttons.iter().rev() {
-        if (!v.in_category || v.choosing.is_some()) && matches!(*key, 'X' | 'Y') { continue; }
+        let action = v.lines.get(v.picked).is_some_and(|l| matches!(l.control, Control::Browse | Control::Run));
+        if (!v.in_category || v.choosing.is_some() || action) && matches!(*key, 'X' | 'Y') { continue; }
         let btn_right = right;
         right = foot_button(&mut c, geo, right, foot_mid, word, *key, v, foot_px);
         if let Some(hm) = hits.as_deref_mut() {
@@ -2366,6 +2633,42 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
             hm.reset_no = Some(HitRect::from_px(no_left - geo.s(6.0), foot_mid - foot_half_h, no_right + geo.s(6.0), foot_mid + foot_half_h, fw_px, fh_px));
             hm.reset_yes = Some(HitRect::from_px(yes_left - geo.s(6.0), foot_mid - foot_half_h, yes_right + geo.s(6.0), foot_mid + foot_half_h, fw_px, fh_px));
         }
+    }
+    if let Some(find) = &v.search {
+        // The modal owns the entire hit map, including the area behind the results.
+        if let Some(hm) = hits.as_deref_mut() {
+            *hm = LookHitMap {find: Some(find_rect(320.,106.,1600.,962.)), ..Default::default()};
+        }
+        c.rect(geo.x(0.),geo.y(0.),geo.x(1920.),geo.y(1080.),(5,5,12),0.76,false);
+        c.rect(geo.x(320.),geo.y(106.),geo.x(1600.),geo.y(962.),(26,26,39),1.,true);
+        let query = if find.query.is_empty() { t("look.find").into() } else { format!("{}|", find.query) };
+        let query = c.fitted(&query, heading_font, geo.s(930.));
+        c.text(geo.x(366.),geo.y(169.),&query,heading_font,WHITE);
+        let count = find.results.len();
+        let position = format!("{}  /  {}", (find.selected + 1).min(count), count);
+        c.text_right(geo.x(1550.),geo.y(169.),&position,tab_font,IVORY);
+        c.rect(geo.x(360.),geo.y(216.),geo.x(1560.),geo.y(219.),PINK,1.,true);
+        if count == 0 { c.text(geo.x(366.),geo.y(285.),t("look.no_matches"),label_font,WHITE); }
+        let first = find.selected.saturating_sub(3).min(count.saturating_sub(7));
+        for (i,dest) in find.results.iter().enumerate().skip(first).take(7) {
+            let y = 244. + (i-first) as f32 * 87.;
+            let active = i == find.selected;
+            c.rect(geo.x(350.),geo.y(y),geo.x(1570.),geo.y(y+81.),if active {focus_panel} else {muted_panel},1.,true);
+            if active { c.rect(geo.x(350.),geo.y(y),geo.x(356.),geo.y(y+81.),PINK,1.,true); }
+            let name = c.fitted(&dest.name, label_font, geo.s(685.));
+            let mut location = dest.path.as_str();
+            if c.width(location, tab_font) > geo.s(438.) {
+                location = location.split("  /  ").next().unwrap_or(location);
+            }
+            let path = c.fitted(location, tab_font, geo.s(438.));
+            c.text(geo.x(380.),geo.y(y+40.),&name,label_font,if active {IVORY} else {WHITE});
+            c.text_right(geo.x(1542.),geo.y(y+40.),&path,tab_font,LILAC);
+            if let Some(hm) = hits.as_deref_mut() {
+                hm.results.push((i,find_rect(350.,y,1570.,y+81.)));
+            }
+        }
+        let keys = c.fitted(t("look.find_keys"), tab_font, geo.s(1180.));
+        c.text(geo.x(364.),geo.y(903.),&keys,tab_font,WHITE);
     }
     Some((w, h, c.finish()))
 }
@@ -2474,7 +2777,7 @@ mod tests {
                 running: None,
                 queued: None,
                 title: None,
-                env: None,
+                launch: None, env: None,
             })
             .collect();
         let s = State {
@@ -2492,7 +2795,10 @@ mod tests {
         for t in &built {
             for sec in &t.sections {
                 for item in &sec.items {
-                    if let Item::Opt(o) = *item {
+                    if let Item::Opt(o) | Item::Action(o, 0) = *item {
+                        if matches!(*item, Item::Action(..)) && s.opts[o].def.key == "wanted" {
+                            continue; // Shortcut, counted under its picker.
+                        }
                         placed_indices.push(o);
                         if sec.title == "look.section.other" {
                             fallback_other.push(s.opts[o].def.key);
@@ -2572,8 +2878,9 @@ mod tests {
     fn the_display_tab_has_the_hdr_and_screen_effect_rows_and_each_is_an_option() {
         let display = LAYOUT.iter().find(|(tab, _)| *tab == "look.tab.display").expect("display tab");
         let section = |title: &str| display.1.iter().find(|(t, _)| *t == title).map(|(_, keys)| *keys);
-        assert_eq!(section("look.section.hdr"), Some(&["hdr", "hdr_paper_white", "hdr_peak_nits"][..]));
-        assert_eq!(section("look.section.effects"), Some(&["vignette", "film_grain", "lens_flares", "depth_of_field", "dark_edges"][..]));
+        assert_eq!(section("look.section.image"), Some(&["gamma", "exposure", "hdr", "hdr_paper_white", "hdr_peak_nits"][..]));
+        assert_eq!(section("look.section.effects"), Some(&["vignette", "film_grain", "lens_flares", "depth_of_field", "dark_edges",
+            "motion_blur", "motion_blur_limit", "motion_blur_scale"][..]));
         for key in ["hdr", "hdr_paper_white", "hdr_peak_nits", "vignette", "film_grain", "lens_flares", "motion_blur"] {
             assert!(larp_game::settings::SETTINGS.iter().any(|s| s.key == key), "{key} is no option");
             assert!(
@@ -2637,6 +2944,8 @@ mod tests {
             pending: true,
         };
         View {
+            search: None,
+            cheats: false,
             timing: None,
             in_category: true,
             sony: false,
@@ -2697,7 +3006,13 @@ mod tests {
             assert!(hits.rows[0].switch.is_none());
             assert_eq!(hits.rows[1].row_index, 1);
             assert!(hits.rows[1].switch.is_some());
-            assert_eq!(hits.options.len(), 2);
+            assert!(hits.options.is_empty());
+            let mut picker = sample(false);
+            picker.choosing = Some(0);
+            let mut pick_hits = LookHitMap::default();
+            paint_with_hits(&picker, w, h, Some(&mut pick_hits)).unwrap();
+            assert!(pick_hits.rows.is_empty());
+            assert_eq!(pick_hits.options.len(), 2);
             assert_eq!(hits.foot_buttons.len(), 4);
             // Left and right arrows are horizontally ordered and disjoint.
             let la = hits.rows[0].left_arrow.unwrap();
@@ -2719,7 +3034,7 @@ mod tests {
             file: super::super::file::File::parse(&super::super::file::default_text()),
             opts: larp_game::settings::SETTINGS
                 .iter()
-                .map(|def| super::super::Opt { def, wanted: None, running: None, queued: None, title: None, env: None })
+                .map(|def| super::super::Opt { def, wanted: None, running: None, queued: None, title: None, launch: None, env: None })
                 .collect(),
             menu: Default::default(),
             manager: None,
@@ -2741,7 +3056,7 @@ mod tests {
                     seen.push(item);
                     let is_cheat = page.name == "look.tab.cheats";
                     match item {
-                        Item::Opt(i) => {
+                        Item::Opt(i) | Item::Action(i, _) => {
                             assert_eq!(s.opts[i].def.page == Page::World, is_cheat);
                             assert_eq!(s.opts[i].def.target.kept(), !is_cheat);
                         }
@@ -2750,7 +3065,7 @@ mod tests {
                 }
             }
             for (i, o) in s.opts.iter().enumerate() {
-                assert_eq!(seen.contains(&Item::Opt(i)), enabled || o.def.page != Page::World, "{}", o.def.key);
+                assert_eq!(seen.contains(&Item::Opt(i)) || seen.contains(&Item::Action(i, 0)), enabled || o.def.page != Page::World, "{}", o.def.key);
             }
         }
     }
@@ -2797,6 +3112,172 @@ mod tests {
     }
 
     #[test]
+    fn switch_defaults_resolve_before_the_first_click() {
+        let s = preview_state();
+        let mut opt = s.opts.into_iter().find(|o| o.def.key == "weather_frozen").unwrap();
+        assert_eq!(switch_state(&opt), Some(false));
+        opt.wanted = Some(1);
+        assert_eq!(switch_state(&opt), Some(true));
+    }
+
+    #[test]
+    fn picker_paging_reaches_every_model_including_an_incomplete_last_page() {
+        for n in 1..160 {
+            for cursor in 0..n {
+                for backwards in [true, false] {
+                    let next = page_step(cursor, n, backwards);
+                    assert!(next < n);
+                    if n > PAGE_SIZE { assert_ne!(cursor / PAGE_SIZE, next / PAGE_SIZE); }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn vehicle_picker_starts_on_a_model_and_browsing_has_no_side_effects() {
+        let mut s = preview_state();
+        let pages = tabs(&s);
+        let Some(tab) = pages.iter().position(|tab| tab.name == "look.tab.cheats") else { return };
+        let list = rows(&pages[tab]);
+        let at = list.iter().position(|i| matches!(*i, Item::Opt(o) if s.opts[o].def.key == "spawn_cars")).unwrap();
+        s.menu.look.tab = tab;
+        s.menu.look.row = vec![0; pages.len()];
+        s.menu.look.row[tab] = at;
+        s.menu.look.in_category = true;
+        act_on(&mut s, CONFIRM);
+        let v = view(&s);
+        assert_eq!(v.choosing, Some(0));
+        assert_eq!(v.options.len(), larp_game::vehicles::CARS.len());
+        assert!(v.options[0].0.contains("Buccaneer"));
+        assert!(!v.lines[v.picked].value.contains("none"));
+        act_on(&mut s, NEXT_PAGE);
+        assert_eq!(s.menu.look.choosing, Some(PAGE_SIZE));
+        act_on(&mut s, PREV_PAGE);
+        assert_eq!(s.menu.look.choosing, Some(0));
+        act_on(&mut s, BACK);
+        assert!(s.menu.look.choosing.is_none());
+        assert!(s.opts.iter().all(|o| o.wanted.is_none() && o.queued.is_none()));
+    }
+
+    #[test]
+    fn search_navigates_without_applying_and_esc_restores_the_original_focus() {
+        let mut s = preview_state();
+        let start = s.file.text();
+        let search = search_keys(&s, &[0x11,0x46], &[0x11]);
+        assert!(update_search(&mut s, search));
+        for key in b"FRAME G" {
+            let update = search_keys(&s, &[*key], &[]);
+            assert!(update_search(&mut s, update));
+            assert!(search_keys(&s, &[*key], &[*key]).is_none());
+        }
+        assert_eq!(s.menu.look.search.as_ref().unwrap().query, "frame g");
+        assert!(!s.menu.look.search.as_ref().unwrap().results.is_empty());
+        act_on(&mut s, BACK);
+        assert!(s.menu.look.search.is_none());
+        assert_eq!(s.menu.look.tab, 0);
+        s.menu.look.search = Some(find_rows(&s, "frame generation method".into()));
+        let mut hits = LookHitMap::default();
+        paint_with_hits(&view(&s), 1280,720,Some(&mut hits)).unwrap();
+        assert!(!hits.results.is_empty() && hits.rows.is_empty() && hits.tabs.is_empty());
+        act_on(&mut s, CONFIRM);
+        let page = s.menu.look.tab;
+        assert!(matches!(rows(&tabs(&s)[page])[s.menu.look.row[page]], Item::Opt(i)
+            if s.opts[i].def.key == "frame_generator"));
+        assert_eq!(s.file.text(),start);
+    }
+
+    #[test]
+    fn search_highlights_vehicle_without_spawning() {
+        let mut s = preview_state();
+        if !crate::world::enabled() { return; }
+        s.menu.look.search = Some(find_rows(&s, "buccaneer".into()));
+        act_on(&mut s, CONFIRM);
+        let v = view(&s);
+        assert!(v.options[v.choosing.unwrap()].0.to_lowercase().contains("buccaneer"));
+        act_on(&mut s, BACK);
+        assert!(s.opts.iter().all(|o| o.wanted.is_none() && o.queued.is_none()));
+    }
+
+    #[test]
+    fn clear_wanted_is_one_press_and_keeps_the_level_picker_and_toggle() {
+        let mut s = preview_state();
+        let pages = tabs(&s);
+        let Some(tab) = pages.iter().position(|tab| tab.name == "look.tab.cheats") else { return };
+        let list = rows(&pages[tab]);
+        let at = list.iter().position(|item| matches!(*item,
+            Item::Action(i, 0) if s.opts[i].def.key == "wanted")).unwrap();
+        assert!(matches!(list[at+1], Item::Opt(i) if s.opts[i].def.key == "wanted"));
+        let Item::Opt(toggle) = list[at+2] else { panic!("missing Never wanted") };
+        assert_eq!(s.opts[toggle].def.key, "never_wanted");
+        s.menu.look.tab = tab;
+        s.menu.look.row = vec![0; pages.len()];
+        s.menu.look.row[tab] = at;
+        s.menu.look.in_category = true;
+        let old = s.file.text();
+        let before = crate::world::queued_clears();
+        for press in 1..=2 {
+            act_on(&mut s, CONFIRM);
+            assert!(s.menu.look.choosing.is_none());
+            assert_eq!(crate::world::queued_clears(), before + press);
+        }
+        assert!(s.opts[toggle].wanted.is_none());
+        act_on(&mut s, DOWN);
+        act_on(&mut s, CONFIRM);
+        assert_eq!(s.menu.look.choosing, Some(0));
+        act_on(&mut s, DOWN);
+        act_on(&mut s, BACK);
+        assert_eq!(crate::world::queued_clears(), before + 2);
+        act_on(&mut s, CONFIRM);
+        assert_eq!(view(&s).options.iter().map(|(name,_)| name.as_str()).collect::<Vec<_>>(), ["1","2","3","4","5","6"]);
+        let sixes = crate::world::queued_sixes();
+        act_on(&mut s, UP);
+        act_on(&mut s, CONFIRM);
+        assert_eq!(crate::world::queued_sixes(), sixes + 1);
+        assert_eq!(s.file.text(), old);
+    }
+
+    #[test]
+    fn single_press_commands_repeat_without_editing_preferences() {
+        let mut s = preview_state();
+        let pages = tabs(&s);
+        let Some(tab) = pages.iter().position(|tab| tab.name == "look.tab.cheats") else { return };
+        let list = rows(&pages[tab]);
+        let at = list.iter().position(|item| matches!(*item,
+            Item::Action(i, 0) if s.opts[i].def.key == "player")).unwrap();
+        s.menu.look.tab = tab;
+        s.menu.look.row = vec![0; pages.len()];
+        s.menu.look.row[tab] = at;
+        s.menu.look.in_category = true;
+        let old = s.file.text();
+        let before = crate::world::queued_heals();
+        act_on(&mut s, RIGHT);
+        assert_eq!(crate::world::queued_heals(), before);
+        for press in 1..=2 {
+            act_on(&mut s, CONFIRM);
+            assert!(s.menu.look.choosing.is_none());
+            assert_eq!(crate::world::queued_heals(), before + press);
+        }
+        assert_eq!(s.file.text(), old);
+    }
+
+    #[test]
+    fn actions_are_direct_and_advanced_pages_show_the_warning() {
+        let mut s = preview_state();
+        let pages = catalogue(&s, true);
+        let cheat = pages.iter().find(|t| t.name == "look.tab.cheats").unwrap();
+        assert_eq!(rows(cheat).iter().filter(|i| matches!(i, Item::Action(..))).count(), 9);
+        assert!(cheat.sections.iter().all(|section| section.items.len() <= 9));
+        let all = tabs(&s);
+        s.menu.look.row.resize(all.len(), 0);
+        for (i,page) in all.iter().enumerate() {
+            if UNTESTED_LAYOUT.iter().any(|(key,_)| *key == page.name) {
+                s.menu.look.tab = i;
+                assert!(view(&s).notes[0].starts_with("Warning!"));
+            }
+        }
+    }
+
+    #[test]
     fn long_lists_keep_the_chosen_value_visible_above_the_footer() {
         let mut v = sample(false);
         v.text = 1.4;
@@ -2806,7 +3287,9 @@ mod tests {
         v.first_row = 16;
         let mut hits = LookHitMap::default();
         paint_with_hits(&v, 1280, 720, Some(&mut hits)).unwrap();
-        assert_eq!(hits.rows[1].row_index, 17);
+        assert!(hits.rows.is_empty());
+        assert_eq!(hits.picker, Some((v.tab, 16 + v.picked)));
+        assert_eq!(hits.pages.len(), 2);
         let (index, rect) = hits.options.last().unwrap();
         assert_eq!(*index, 99);
         assert!(rect.y1 < 0.85);
@@ -2838,6 +3321,23 @@ mod tests {
             act_on(&mut s, BACK);
             assert!(!s.menu.look.ask_reset);
         }
+    }
+
+    #[test]
+    fn mouse_can_open_a_picker_from_a_pad_rendered_menu() {
+        let mut s = preview_state();
+        s.menu.look.pad = true;
+        s.menu.look.row = vec![0; tabs(&s).len()];
+        let mut hits = LookHitMap::default();
+        paint_with_hits(&view(&s), 1280, 720, Some(&mut hits)).expect("pad menu");
+        let row = hits.rows[1];
+        let r = row.rect;
+        assert!(click_picture(&mut s, &hits, (r.x0 + r.x1) / 2., (r.y0 + r.y1) / 2.));
+        assert_eq!(s.menu.look.row[0], row.row_index);
+        assert!(s.menu.look.choosing.is_some());
+        assert!(!s.menu.look.pad);
+        act_on(&mut s, BACK);
+        assert!(s.menu.look.choosing.is_none());
     }
 
     #[test]
@@ -2899,7 +3399,7 @@ mod tests {
                         assert!(hit.left_arrow.is_some() && hit.right_arrow.is_some(), "tab {tab_idx} row {exp_idx} missing cycle arrows");
                         assert!(hit.switch.is_none());
                     }
-                    Control::Choice => {
+                    Control::Run | Control::Browse | Control::Choice => {
                         assert!(hit.switch.is_none() && hit.left_arrow.is_none() && hit.right_arrow.is_none());
                     }
                 }
@@ -2953,6 +3453,9 @@ mod tests {
         s.menu.look.pad = std::env::var_os("LARP_SHOT_PAD").is_some();
         if std::env::var_os("LARP_SHOT_CHOOSER").is_some() {
             act_on(&mut s, CONFIRM);
+        }
+        if let Ok(q) = std::env::var("ZONX_FIND_PREVIEW") {
+            s.menu.look.search = Some(find_rows(&s, q));
         }
         let (w, h, px) = paint(&view(&s), 1280, 720).unwrap();
         let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();

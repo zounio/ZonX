@@ -484,7 +484,7 @@ pub(crate) struct State {
     /// idle lists do not retain per-table scratch buffers indefinitely.
     built_pool: Vec<Box<Built>>,
     /// What stands in a list's place while [`State::stand`] has it: a list
-    /// is taken out and put back by its pointer, at every bind of a table.
+    /// is taken out and put back by its pointer only when work may be needed.
     lent: Option<Box<Built>>,
     /// Single dynamic slots the list took and has not used yet, and the
     /// title heap they are of.
@@ -1074,6 +1074,26 @@ fn reuse_built_vec<T>(v: &mut Vec<T>) {
 }
 
 impl Built {
+    /// A standing list can stay in its slot when this bind cannot call
+    /// read_entry. A moved slot or invalidation must still go through stand.
+    #[inline]
+    fn ready_for(&self, now: Counts, reads: Reads<'_>) -> bool {
+        if self.counts != now || !self.found.is_empty() {
+            return false;
+        }
+        if self.owed == 0 {
+            return true;
+        }
+        // Only shortcut the common single-word test. Dynamic picks and
+        // longer masks still use the full walk when work is outstanding.
+        reads.picks.is_empty()
+            && match reads.bits {
+                [] => true,
+                [mask] => self.owing.first().is_none_or(|word| word & mask == 0),
+                _ => false,
+            }
+    }
+
     /// Empties the built list and drops oversized per-vector capacities so
     /// idle command lists do not retain megabytes of descriptor-table scratch.
     fn reuse(&mut self) {
@@ -5822,11 +5842,38 @@ impl State {
                 &selected[..]
             };
             let reads = Reads { named: &table_plan.named, bits: &table_plan.named_bits, picks };
-            let lent = self.lent.take().unwrap_or_default();
-            let mut built = std::mem::replace(self.built_mut(compute, at), lent);
-            let stood = self.stand(list, host, heap, heap_key, staged_here, (table, first, described), now, reads, &mut built);
-            self.lent = Some(std::mem::replace(self.built_mut(compute, at), built));
-            stood?;
+            // Check the same list identity and persistent writes before
+            // borrowing a scratch list. All per-stage views still run below.
+            let writes = match described {
+                Described::Persistent(i) => crate::tablefill::writes(i),
+                _ => 0,
+            };
+            let part = self.part;
+            let live = self.live.serial();
+            let lent = self.lent.take();
+            let current = self.built_mut(compute, at);
+            let stands = current.made
+                && current.part == part
+                && current.list == list.id()
+                && current.live == live
+                && current.heap == heap_key
+                && current.writes == writes;
+            if stands && current.ready_for(now, reads) {
+                use crate::tablefill::{self, N};
+                tablefill::add(N::Found, 1);
+                if current.owed == 0 {
+                    tablefill::add(N::Skipped, 1);
+                }
+                self.lent = lent;
+            } else {
+                let mut built = std::mem::replace(current, lent.unwrap_or_default());
+                let stood = self.stand(
+                    list, host, heap, heap_key, staged_here, (table, first, described),
+                    (stands, writes), now, reads, &mut built,
+                );
+                self.lent = Some(std::mem::replace(self.built_mut(compute, at), built));
+                stood?;
+            }
             let reach = (table_plan.named.len() as u32).max(picks.last().map_or(0, |&k| k + 1));
             // The entries at which the shader is shown the unsigned twin of
             // a 16-bit float or signed view (`crate::halves`).
@@ -5842,7 +5889,8 @@ impl State {
             viewed.clear();
             // (None where the program takes no entry so, with no look at
             // each: most stages.)
-            let takes_slots = table_plan.every_slot || table_plan.slot_bits.iter().any(|&w| w != 0);
+            // Plan::of grows slot_bits only when setting a bit.
+            let takes_slots = table_plan.every_slot || !table_plan.slot_bits.is_empty();
             if takes_slots {
                 viewed.extend(
                     built
@@ -6026,21 +6074,12 @@ impl State {
         heap_key: usize,
         staged_here: bool,
         (table, first, described): (u64, u32, Described),
+        (stands, writes): (bool, u64),
         now: Counts,
         reads: Reads<'_>,
         built: &mut Built,
     ) -> Option<()> {
         use crate::tablefill::{self, N};
-        let writes = match described {
-            Described::Persistent(i) => tablefill::writes(i),
-            _ => 0,
-        };
-        let stands = built.made
-            && built.part == self.part
-            && built.list == list.id()
-            && built.live == self.live.serial()
-            && built.heap == heap_key
-            && built.writes == writes;
         // The entries with a record: those in the heap ([`entries_in`]).
         let in_heap = entries_in(heap, table);
         let title = |k: u32| (k < in_heap).then_some(first + k);
@@ -8537,6 +8576,47 @@ mod tests {
         );
         // A well-formed draw keeps passing: no behavior change in range.
         assert!(vertices_fit(100, 300, 16, 6400));
+    }
+
+    #[test]
+    fn ready_table_rejects_all_invalidations_and_unfinished_builds() {
+        let now = Counts::default();
+        let reads = Reads { named: &[], bits: &[], picks: &[] };
+        let mut built = Built::default();
+        assert!(built.ready_for(now, reads));
+        for changed in [
+            Counts { moved: 1, ..now },
+            Counts { buffers: 1, ..now },
+            Counts { textures: 1, ..now },
+            Counts { objects: 1, ..now },
+        ] {
+            assert!(!built.ready_for(changed, reads));
+        }
+        built.found.push(1);
+        assert!(!built.ready_for(now, reads));
+    }
+
+    #[test]
+    fn ready_table_never_bypasses_a_pending_read() {
+        let now = Counts::default();
+        let mut built = Built { words: vec![0; 130], ..Default::default() };
+        for pending in 0..130u32 {
+            built.entries = vec![pending | OWED];
+            built.owe();
+            let empty = Reads { named: &[], bits: &[], picks: &[] };
+            assert!(built.ready_for(now, empty));
+            assert!(!built.ready_for(now, Reads { picks: &[pending], ..empty }));
+            for k in 0..130usize {
+                let mut bits = [0u64; 3];
+                bits[k / 64] = 1 << (k % 64);
+                let reads = Reads { bits: &bits[..=k / 64], ..empty };
+                let hit = built.ready_for(now, reads);
+                assert_eq!(hit, k < 64 && k != pending as usize);
+                if hit {
+                    assert!(!built.owes(k as u32));
+                }
+            }
+        }
     }
 
     #[test]

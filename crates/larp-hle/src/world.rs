@@ -235,6 +235,11 @@ unsafe fn function_at(base: usize, name: &str, f: &Function) -> usize {
 /// # Safety
 /// The table is for this exact image (its hash), mapped at `base`.
 pub unsafe fn install(base: usize, w: &WorldNatives) {
+    if !enabled() {
+        // Only resolve the verified clock handler when the World page is disabled.
+        let _ = MENU_CLOCK.set(unsafe { native_at(base, "set_time_scale", &w.set_time_scale) });
+        return;
+    }
     macro_rules! found {
         ($($native:ident),* ; $($function:ident),*) => {
             // SAFETY: the caller's image.
@@ -257,6 +262,7 @@ pub unsafe fn install(base: usize, w: &WorldNatives) {
         set_entity_coords, set_entity_heading;
         vehicle_spawn, health_cheat
     );
+    let _ = MENU_CLOCK.set(found.set_time_scale);
     let _ = FOUND.set(found);
 }
 
@@ -533,8 +539,8 @@ pub fn from_menu(what: World, value: Option<f64>) {
         },
         World::InfiniteStamina => Ask::InfiniteStamina(on),
         World::Wanted => match index {
-            Some(level) => Ask::Wanted(level.min(5) as i32),
-            None => return,
+            Some(level @ 0..=6) => Ask::Wanted(level as i32),
+            _ => return,
         },
         World::NeverWanted => Ask::NeverWanted(on),
         World::TimeScale => Ask::TimeScale(index.and_then(|i| TIME_SCALES.get(i)).copied().unwrap_or(1.0)),
@@ -544,6 +550,21 @@ pub fn from_menu(what: World, value: Option<f64>) {
     };
     QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push_back(ask);
     PENDING.store(true, Ordering::Release);
+}
+
+#[cfg(test)]
+pub(crate) fn queued_sixes() -> usize {
+    QUEUE.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|a| matches!(a, Ask::Wanted(6))).count()
+}
+
+#[cfg(test)]
+pub(crate) fn queued_clears() -> usize {
+    QUEUE.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|a| matches!(a, Ask::Wanted(0))).count()
+}
+
+#[cfg(test)]
+pub(crate) fn queued_heals() -> usize {
+    QUEUE.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|a| matches!(a, Ask::Heal)).count()
 }
 
 /// A native's call context, as its handler reads it.
@@ -587,9 +608,60 @@ fn entity(r: [u64; 4]) -> Option<[u64; 2]> {
     (r[0] != 0).then_some([r[0], r[1]])
 }
 
+static MENU_CLOCK: OnceLock<usize> = OnceLock::new();
+static RESUME_SPEED: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+static MENU_FROZEN: AtomicBool = AtomicBool::new(false);
+
+pub fn pause_enabled() -> bool {
+    static ENABLE: OnceLock<bool> = OnceLock::new();
+    *ENABLE.get_or_init(|| !std::env::var("LARP_F10_PAUSE")
+        .is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false"))
+        && !bench().is_some_and(|b| b.freeze.is_some()))
+}
+
+fn clock_command(open: bool, owned: bool, native_menu: bool, resume: u32) -> Option<u32> {
+    match (open, owned) {
+        (true, _) if owned || !native_menu => Some(0.0f32.to_bits()),
+        (false, true) => Some(resume),
+        _ => None,
+    }
+}
+
+fn tick_menu_clock() {
+    let owned = MENU_FROZEN.load(Ordering::Relaxed);
+    let open = crate::settings::menu_open();
+    if !(open || owned) || !pause_enabled() {
+        return;
+    }
+    let Some(&handler) = MENU_CLOCK.get().filter(|&&h| h != 0) else { return };
+    let Some(bits) = clock_command(open, owned, !owned && crate::mousehook::is_menu_or_paused(),
+        RESUME_SPEED.load(Ordering::Relaxed)) else { return };
+    // SAFETY: the same verified SET_TIME_SCALE and update thread as bench_freeze.
+    unsafe { call(handler, &[u64::from(bits)]) };
+    if owned != open {
+        MENU_FROZEN.store(open, Ordering::Relaxed);
+        tracing::info!("F10: requested simulation speed {}", f32::from_bits(bits));
+    }
+}
+
+#[test]
+fn menu_clock_only_restores_its_own_freeze() {
+    let half = 0.5f32.to_bits();
+    assert_eq!(clock_command(false, false, false, half), None);
+    assert_eq!(clock_command(true, false, true, half), None);
+    assert_eq!(clock_command(true, false, false, half), Some(0));
+    assert_eq!(clock_command(true, true, false, half), Some(0));
+    assert_eq!(clock_command(false, true, false, half), Some(half));
+}
+
 /// At the start of an in-game tick, on the title's update thread: what was
 /// asked, if anything.
 pub fn tick() {
+    tick_actions();
+    tick_menu_clock();
+}
+
+fn tick_actions() {
     if bench().is_some() || where_every().is_some() {
         if let Some(found) = FOUND.get() {
             // SAFETY: the update thread, with the handlers `install` found.
@@ -763,6 +835,16 @@ unsafe fn run(f: &Found, ask: Ask) -> Result<String, &'static str> {
             }
             Ask::Wanted(level) => {
                 let p = ped()?;
+                if f.set_player_wanted_level == 0 {
+                    return Err("wanted level is unavailable on this build");
+                }
+                if level > 0 && f.get_max_wanted_level != 0 {
+                    let max = call(f.get_max_wanted_level, &[])[0] as i32;
+                    if max >= 0 && level > max {
+                        tracing::info!("world: requested {level} stars, current game limit {max}");
+                        return Err("current game limit is lower than the requested level");
+                    }
+                }
                 call(f.set_player_wanted_level, &[p[0], p[1], level as u64]);
                 if level == 0 {
                     // Cleared, the wanted state too (else the HUD may keep
@@ -798,7 +880,10 @@ unsafe fn run(f: &Found, ask: Ask) -> Result<String, &'static str> {
                 format!("never wanted: {on} (most wanted level {max})")
             }
             Ask::TimeScale(scale) => {
-                call(f.set_time_scale, &[u64::from(scale.to_bits())]);
+                RESUME_SPEED.store(scale.to_bits(), Ordering::Relaxed);
+                if !MENU_FROZEN.load(Ordering::Relaxed) {
+                    call(f.set_time_scale, &[u64::from(scale.to_bits())]);
+                }
                 format!("game speed {scale}")
             }
             Ask::Invincible(on) => {

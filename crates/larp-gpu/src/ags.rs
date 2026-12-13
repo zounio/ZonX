@@ -536,7 +536,7 @@ fn load_ags_dll() -> Option<(Exports, PathBuf)> {
         if matches!(env_mode(), EnvMode::Enabled | EnvMode::Markers) {
             tracing::warn!(
                 dll = DLL_NAME,
-                "AGS: {DLL_NAME} not found (set LARP_AGS_PATH or place it beside larp.exe / bin\\amd / bin\\fsr); falling back to standard D3D12CreateDevice"
+                "AGS: {DLL_NAME} not found (set LARP_AGS_PATH or place it beside ZonX.exe / bin\\amd / bin\\fsr); falling back to standard D3D12CreateDevice"
             );
         } else {
             tracing::debug!(

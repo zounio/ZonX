@@ -1,16 +1,16 @@
-// "Launch Larp.exe": a double-click start for the Larp package, beside configure.cmd and
-// series-x.cmd in the Larp folder. It does what those do, without a console window:
+// "Launch ZonX.exe": a double-click start for the ZonX package, beside configure.cmd and
+// series-x.cmd in the ZonX folder. It does what those do, without a console window:
 //
 //   - no game-dir.txt yet (or the folder in it has no game): asks for the game's folder
 //     with a folder picker and writes game-dir.txt, as configure.cmd does;
-//   - Sunset displays launch settings and monitors shader preparation.
+//   - ZonXForm displays launch settings and monitors shader preparation.
 //   - The window closes when launch.ps1 starts the game. PowerShell owns log collection.
 //
-// Arguments are handed on to launch.ps1: "Launch Larp.exe" -SeriesS, -Intro.
+// Arguments are handed on to launch.ps1: "Launch ZonX.exe" -SeriesS, -Intro.
 //
 // Build (no SDK needed, the compiler ships with Windows):
 //   C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:winexe /win32icon:zx.ico
-//     /out:"Launch Larp.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /resource:pc-defaults.ini /resource:xbox.png /resource:dualsense.png Launcher.cs Sunset.cs Bindings.cs
+//     /out:"Launch ZonX.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /resource:pc-defaults.ini /resource:xbox.png /resource:dualsense.png Launcher.cs ZonXForm.cs Bindings.cs
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -18,9 +18,15 @@ using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 
+[assembly: System.Reflection.AssemblyProduct("ZonX")]
+[assembly: System.Reflection.AssemblyTitle(Launcher.Title)]
+[assembly: System.Reflection.AssemblyVersion(Launcher.Version + ".0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion(Launcher.Version)]
+
 static class Launcher
 {
-    const string Title = "ZonX";
+    internal const string Version = "1.2";
+    internal const string Title = "ZonX " + Version;
 
     [STAThread]
     static int Main(string[] args)
@@ -56,7 +62,7 @@ static class Launcher
             File.WriteAllText(gameDirFile, picked + "\r\n", new UTF8Encoding(false));
         }
 
-        if (Process.GetProcessesByName("larp").Length > 0)
+        if (Process.GetProcessesByName("ZonX").Length > 0)
         {
             MessageBox.Show("ZonX is already running.", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
@@ -65,7 +71,7 @@ static class Launcher
         // Keep prewarm-only automation headless.
         if (!args.Any(a => a.Equals("-Prewarm",StringComparison.OrdinalIgnoreCase)))
         {
-            using (var form = new Sunset(here,args)) {
+            using (var form = new ZonXForm(here,args)) {
                 Application.Run(form);
                 return form.Result;
             }

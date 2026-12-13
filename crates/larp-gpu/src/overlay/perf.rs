@@ -473,7 +473,26 @@ mod sampler {
         }
         let panel = s.panel(now).fit(s.columns);
         s.columns = panel.columns;
-        super::super::show_in_corner(panel);
+        // Bound painting work to a single queued snapshot. The present thread
+        // never waits on font rasterisation, even if a driver stalls GDI.
+        use std::sync::{OnceLock, mpsc::{sync_channel, SyncSender}};
+        static PAINTER: OnceLock<SyncSender<(u32, Panel)>> = OnceLock::new();
+        let tx = PAINTER.get_or_init(|| {
+            let (tx, rx) = sync_channel::<(u32, Panel)>(1);
+            let _ = std::thread::Builder::new().name("zonx-performance".into()).spawn(move || {
+                while let Ok((generation, panel)) = rx.recv() {
+                    let picture = super::super::painted::detailed(&panel);
+                    let _held = lock();
+                    if TOGGLES.load(Ordering::Acquire) == generation {
+                        super::super::show_painted_in_corner(picture);
+                    }
+                }
+            });
+            tx
+        });
+        if let Err(std::sync::mpsc::TrySendError::Disconnected((_, panel))) = tx.try_send((t, panel)) {
+            super::super::show_in_corner(panel);
+        }
     }
 
     fn span(column: u16, text: impl Into<String>, tone: Tone) -> Span {
@@ -835,7 +854,7 @@ mod sampler {
                         hitches += 1;
                         Tone::Rgb([255, 208, 140])
                     } else {
-                        Tone::Rgb([255, 137, 111])
+                        Tone::Rgb([149, 207, 255])
                     };
                     ((ms / top * 255.0).clamp(0.0, 255.0) as u8, tone)
                 })
@@ -1001,7 +1020,7 @@ mod sampler {
 
 
     #[test]
-    fn sunset_graph_counts_same_hitches_it_highlights_and_reuses_history_storage() {
+    fn graph_counts_same_hitches_it_highlights_and_reuses_history_storage() {
         let now = Instant::now();
         let mut times = VecDeque::from(vec![16.0; graph(COLUMNS)]);
         times[1] = 24.0; // At the threshold is not a hitch.

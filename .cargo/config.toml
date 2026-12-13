@@ -1,4 +1,5 @@
 [env]
+LARP_RELEASE_VERSION = "ZonX 1.2"
 # Tracy's client (`larp-tracy`, feature `tracy`) without call stacks: the
 # layer asks for none, and on Windows their set-up loads every module's
 # symbols through DbgHelp and changes `_NT_SYMBOL_PATH`.

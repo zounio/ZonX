@@ -8,24 +8,24 @@ class Test {
  static BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
  static string root=AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
  static void Check(bool ok,string msg){if(!ok)throw new Exception(msg);}
- static void Shot(Sunset f,string name){
+ static void Shot(ZonXForm f,string name){
     using(var b=new Bitmap(940,664)){
        using(var g=Graphics.FromImage(b)) {
           g.Clear(Color.FromArgb(19,20,30));
-          typeof(Sunset).GetMethod("OnPaint",flags).Invoke(f,new object[]{new PaintEventArgs(g,new Rectangle(0,0,940,664))});
+          typeof(ZonXForm).GetMethod("OnPaint",flags).Invoke(f,new object[]{new PaintEventArgs(g,new Rectangle(0,0,940,664))});
        }
        b.Save(Path.Combine(root,name+".png"),System.Drawing.Imaging.ImageFormat.Png);
     }
  }
- static void Paint(Sunset f){using(var b=new Bitmap(940,664))using(var g=Graphics.FromImage(b))typeof(Sunset).GetMethod("OnPaint",flags).Invoke(f,new object[]{new PaintEventArgs(g,new Rectangle(0,0,940,664))});}
- static void Click(Sunset f,int x,int y){Paint(f);typeof(Sunset).GetMethod("OnMouseDown",flags).Invoke(f,new object[]{new MouseEventArgs(MouseButtons.Left,1,x,y,0)});}
- static void Keyboard(Sunset f,Keys k){
+ static void Paint(ZonXForm f){using(var b=new Bitmap(940,664))using(var g=Graphics.FromImage(b))typeof(ZonXForm).GetMethod("OnPaint",flags).Invoke(f,new object[]{new PaintEventArgs(g,new Rectangle(0,0,940,664))});}
+ static void Click(ZonXForm f,int x,int y){Paint(f);typeof(ZonXForm).GetMethod("OnMouseDown",flags).Invoke(f,new object[]{new MouseEventArgs(MouseButtons.Left,1,x,y,0)});}
+ static void Keyboard(ZonXForm f,Keys k){
     object[] args={new Message(),k};
-    typeof(Sunset).GetMethod("ProcessCmdKey",flags).Invoke(f,args);
+    typeof(ZonXForm).GetMethod("ProcessCmdKey",flags).Invoke(f,args);
  }
- static void CheckPad(Sunset f,int[] positions){
+ static void CheckPad(ZonXForm f,int[] positions){
     Paint(f);
-    var hit=typeof(Sunset).GetMethod("EditorTarget",flags);
+    var hit=typeof(ZonXForm).GetMethod("EditorTarget",flags);
     for(int i=0;i<24;i++){
        int id=(int)hit.Invoke(f,new object[]{positions[2*i],positions[2*i+1]});
        Check(id==450+i,"controller target "+i+" got "+id);
@@ -33,14 +33,14 @@ class Test {
  }
  [STAThread] static int Main(){
  try{
-    if(Process.GetProcessesByName("larp").Length!=0) throw new Exception("Close Larp before running the isolated test.");
+    if(Process.GetProcessesByName("ZonX").Length!=0) throw new Exception("Close ZonX before running the isolated test.");
     int pct;string caption;
-    Check(Sunset.InterpolateBar(0,800,0)==0&&Sunset.InterpolateBar(0,800,150)==600&&Sunset.InterpolateBar(0,800,350)==800,"bar interpolation");
-    Check(Sunset.ParseProgress("prewarm: 352/800 pipelines (50 compiled, 302 cached, 448 waiting)",out pct,out caption)&&caption.Contains("50 compiled")&&caption.Contains("302 cached"),"cache counters");
-    Check(Sunset.ParseProgress("prewarm: 30/60 pipelines",out pct,out caption)&&pct==50,"progress");
-    Check(!Sunset.ParseProgress("prewarm: 0/0 pipelines",out pct,out caption),"zero total");
-    Check(Sunset.Suggested(8192,6236)==2730&&Sunset.Suggested(16384,3977)==3977,"budget");
-    using(var f=new Sunset(root,new string[0])){
+    Check(ZonXForm.InterpolateBar(0,800,0)==0&&ZonXForm.InterpolateBar(0,800,150)==600&&ZonXForm.InterpolateBar(0,800,350)==800,"bar interpolation");
+    Check(ZonXForm.ParseProgress("prewarm: 352/800 pipelines (50 compiled, 302 cached, 448 waiting)",out pct,out caption)&&caption.Contains("50 compiled")&&caption.Contains("302 cached"),"cache counters");
+    Check(ZonXForm.ParseProgress("prewarm: 30/60 pipelines",out pct,out caption)&&pct==50,"progress");
+    Check(!ZonXForm.ParseProgress("prewarm: 0/0 pipelines",out pct,out caption),"zero total");
+    Check(ZonXForm.Suggested(8192,6236)==2730&&ZonXForm.Suggested(16384,3977)==3977,"budget");
+    using(var f=new ZonXForm(root,new string[0])){
        Shot(f,"quick");
        var fixture=Path.Combine(root,"controller-bindings.ini");
        Check(File.ReadAllText(fixture).Contains("foot.0x20=0:A"),"first run PC defaults");
@@ -50,7 +50,7 @@ class Test {
        Click(f,760,120);Click(f,295,624);Click(f,790,623);
        Check(File.ReadAllText(fixture).Contains("foot.0x20=0:A")&&!File.ReadAllText(fixture).Contains("foot.0x20=0:NONE"),"restore preset");
        File.WriteAllText(fixture,"# Test custom bindings\n");
-       Check(f.FormBorderStyle==FormBorderStyle.None&&f.Text=="ZonX","custom header");
+       Check(f.FormBorderStyle==FormBorderStyle.None&&f.Text=="ZonX 1.2","custom header");
        Click(f,760,120);
        CheckPad(f,new[]{578,255,606,227,550,227,578,199,285,182,655,182,285,151,655,151,
           362,226,525,290,439,226,501,226,415,275,415,315,395,295,435,295,
@@ -64,23 +64,23 @@ class Test {
        Click(f,324,525);Click(f,738,480);Keyboard(f,Keys.G);
        Shot(f,"bindings");
        Click(f,405,477);Click(f,550,227);Click(f,190,525);Click(f,740,480);
-       typeof(Sunset).GetMethod("OnMouseDown",flags).Invoke(f,new object[]{new MouseEventArgs(MouseButtons.XButton2,1,400,120,0)});
+       typeof(ZonXForm).GetMethod("OnMouseDown",flags).Invoke(f,new object[]{new MouseEventArgs(MouseButtons.XButton2,1,400,120,0)});
        Click(f,578,255);Click(f,405,477);Click(f,606,227);
        Click(f,540,525);Click(f,740,480);Keyboard(f,Keys.H);
        Click(f,179,110);Click(f,860,110);Click(f,400,259);Click(f,740,480);Keyboard(f,Keys.G);
        Click(f,301,110);Click(f,285,182);Click(f,405,477);Click(f,655,151);
        Click(f,540,525);Click(f,740,480);
-       typeof(Sunset).GetMethod("OnMouseDown",flags).Invoke(f,new object[]{new MouseEventArgs(MouseButtons.XButton1,1,400,120,0)});
+       typeof(ZonXForm).GetMethod("OnMouseDown",flags).Invoke(f,new object[]{new MouseEventArgs(MouseButtons.XButton1,1,400,120,0)});
        Shot(f,"bindings-ps");Click(f,790,623);
        var file=Path.Combine(root,"controller-bindings.ini");
        string saved=File.ReadAllText(file);
        File.WriteAllText(Path.Combine(root,"integration.ini"),saved);
        Check(saved.Contains("foot.0x42=0:VIEW")&&saved.Contains("foot.0x06=0:X")&&saved.Contains("foot.0x48=1000:A+B")&&saved.Contains("foot.0x47=90:A+B")&&saved.Contains("boat.0x05=1000:LB+RT")&&saved.Contains("vehicle.0x47=0:LS_UP"),"context keyboard and mouse combo capture");
-       Click(f,47,345);Click(f,540,480);Click(f,540,480);Click(f,842,524);Click(f,785,622);
+       Click(f,47,510);Click(f,540,480);Click(f,540,480);Click(f,842,524);Click(f,785,622);
        Check(File.ReadAllText(file).Contains("foot.0x48=1000:A+B")&&File.ReadAllText(file).Contains("foot.0x47=0:NONE")&&File.ReadAllText(file+".bak")==saved,"delete and backup");
-       Click(f,47,345);Click(f,301,110);Click(f,540,480);Click(f,842,524);Click(f,40,630);
+       Click(f,47,510);Click(f,301,110);Click(f,540,480);Click(f,842,524);Click(f,40,630);
        Check(File.ReadAllText(file).Contains("0x05=1000:LB+RT"),"discard");
-       Click(f,47,345);Click(f,301,110);Click(f,540,480);Click(f,842,524);Click(f,785,622);
+       Click(f,47,510);Click(f,301,110);Click(f,540,480);Click(f,842,524);Click(f,785,622);
        Check(File.ReadAllText(file).Contains("boat.0x05=0:NONE"),"restore stock");
 
        Click(f,250,175);Click(f,800,312);
@@ -89,7 +89,7 @@ class Test {
        Check(f.Command().EnvironmentVariables["ZONX_UI_AMD_GEN"]=="rdna4","RDNA 4 choice");
        Click(f,250,221);Click(f,800,366);
        Check(f.Command().EnvironmentVariables["ZONX_UI_AMD_GEN"]=="rdna3","RDNA 3 choice");
-       Click(f,47,345);Click(f,424,110);Click(f,578,255);Click(f,740,480);Keyboard(f,Keys.K);
+       Click(f,47,510);Click(f,424,110);Click(f,578,255);Click(f,740,480);Keyboard(f,Keys.K);
        Click(f,545,110);Click(f,578,255);Click(f,740,480);Keyboard(f,Keys.K);
        Click(f,790,623);
        Check(File.ReadAllText(file).Contains("aircraft.0x4B=0:A")&&File.ReadAllText(file).Contains("passenger.0x4B=0:A"),"aircraft and passenger");
@@ -98,19 +98,35 @@ class Test {
        Check(!f.Command().Arguments.Contains("-NoPrewarm"),"prewarm on by default");
        Click(f,880,170);Shot(f,"mouse");Click(f,780,350);Click(f,880,220);Click(f,780,320);
        Click(f,880,276);Click(f,780,370);Click(f,880,370);Click(f,780,475);Shot(f,"skip");
-       Click(f,50,290);Click(f,880,170);Click(f,780,310);Shot(f,"budget");
+       Click(f,50,450);Click(f,880,170);Click(f,780,310);Shot(f,"budget");
+       Click(f,50,125);Click(f,560,120);Click(f,800,170);Shot(f,"resolutions");Click(f,800,308);
+       Click(f,800,220);Click(f,800,358);
+       Click(f,800,280);Shot(f,"render");Click(f,800,270);
+       Shot(f,"display");
+       Click(f,50,290);Click(f,800,170);Click(f,800,300);
+       Click(f,50,340);Click(f,800,220);Click(f,800,440);
+    }
+    using(var f=new ZonXForm(root,new[]{"-SeriesX"})){
+       Check(!f.Command().Arguments.Contains("-SeriesS"),"shortcut overrides saved console");
+       Keyboard(f,Keys.Right);
+       Keyboard(f,Keys.Left);
+    }
+    using(var f=new ZonXForm(root,new string[0])){
        var cmd=f.Command();Check(cmd.Arguments.Contains("-NoPrewarm"),"missing skip");
        using(var p=Process.Start(cmd)){if(!p.WaitForExit(15000)||p.ExitCode!=0)throw new Exception("skip failed");}
        string result=File.ReadAllText(Path.Combine(root,"probe.txt"));Console.WriteLine(result);
        Check(result.Contains("CONTROLS=pad PROMPTS=playstation")&&result.Contains("AMD_GEN=rdna2 KILLS_GO_ON= ")&&result.Contains("--stream-budget auto")&&result.Contains("--console series-s"),"environment");
+       Check(result.Contains("RESOLUTION=2560x1440 UPSCALER=fsr UPSCALER_SCALE=0.6666666666666666 HUD_SCALE=125% FRAME_GENERATION=2x"),"saved display and HUD");
+       Click(f,25,620);
     }
-    using(var f=new Sunset(root,new string[0])){
-       Click(f,880,170);Click(f,790,265);Click(f,50,290);Click(f,880,170);Click(f,790,265);
-       typeof(Sunset).GetMethod("BeginLaunch",flags).Invoke(f,null);
+    using(var f=new ZonXForm(root,new string[0])){
+       Check(f.Command().EnvironmentVariables["ZONX_UI_RESOLUTION"]==null&&!f.Command().Arguments.Contains("-NoPrewarm"),"reset persisted");
+       Click(f,880,170);Click(f,790,265);Click(f,50,450);Click(f,880,170);Click(f,790,265);
+       typeof(ZonXForm).GetMethod("BeginLaunch",flags).Invoke(f,null);
        var sw=Stopwatch.StartNew();bool seen=false;long firstProgress=-1;
        while(!f.IsDisposed&&sw.ElapsedMilliseconds<18000){Check(f.Result==0,"script failed with "+f.Result);
           Application.DoEvents();
-          if(!seen&&!f.IsDisposed&&(int)typeof(Sunset).GetField("percent",flags).GetValue(f)==44){
+          if(!seen&&!f.IsDisposed&&(int)typeof(ZonXForm).GetField("percent",flags).GetValue(f)==44){
               if(firstProgress<0)firstProgress=sw.ElapsedMilliseconds;
               if(sw.ElapsedMilliseconds-firstProgress>=310){Shot(f,"progress");seen=true;}
           }
@@ -120,6 +136,62 @@ class Test {
        System.Threading.Thread.Sleep(1250);
        string result=File.ReadAllText(Path.Combine(root,"probe.txt"));Console.WriteLine(result);
        Check(result.Contains("--stream-budget title")&&result.Contains("CONTROLS=mnk PROMPTS=keys"),"console setting");
+    }
+    string prefs=Path.Combine(root,"launcher.ini");
+    File.AppendAllText(prefs,"RESOLUTION=invalid\nUPSCALER_SCALE=invalid\nUNKNOWN=on\n");
+    using(var f=new ZonXForm(root,new string[0])){
+       var env=f.Command().EnvironmentVariables;
+       Check(env["ZONX_UI_CONTROLS"]=="mnk"&&env["ZONX_UI_RESOLUTION"]==null&&env["ZONX_UI_UPSCALER_SCALE"]==null,"ignore invalid choices");
+       Keyboard(f,Keys.Down);Keyboard(f,Keys.Down);Keyboard(f,Keys.Down);Keyboard(f,Keys.Left);
+    }
+    using(var f=new ZonXForm(root,new string[0])){
+       Check(f.Command().EnvironmentVariables["ZONX_UI_FRAME_RATE"]=="40","keyboard persistence");
+       Check(File.ReadAllText(Path.Combine(root,"options.ini")).Contains("frame_rate = 60"),"preserve options.ini");
+    }
+    using(var f=new ZonXForm(root,new string[0])){
+       Shot(f,"quick-final");
+       Keyboard(f,Keys.Control|Keys.F);
+       foreach(var key in new[]{Keys.F,Keys.R,Keys.A,Keys.M,Keys.E})Keyboard(f,key);
+       Shot(f,"search");
+       Keyboard(f,Keys.Enter);
+       Check(!(bool)typeof(ZonXForm).GetField("searching",flags).GetValue(f),"search navigation");
+       Keyboard(f,Keys.Enter);
+       Check((bool)typeof(ZonXForm).GetField("open",flags).GetValue(f),"enter opens setting");
+       Keyboard(f,Keys.Escape);
+       Click(f,500,40);
+       foreach(var key in new[]{Keys.T,Keys.R,Keys.A,Keys.F,Keys.F,Keys.I,Keys.C})Keyboard(f,key);
+       Click(f,295,161);
+       Check((int)typeof(ZonXForm).GetField("page",flags).GetValue(f)==2,"locate traffic");
+       Keyboard(f,Keys.Right);
+       Check(f.Command().EnvironmentVariables["ZONX_UI_TRAFFIC_DENSITY"]!=null,"override traffic");
+       Shot(f,"graphics");
+       Click(f,70,554);
+       Check((bool)typeof(ZonXForm).GetField("changedOnly",flags).GetValue(f),"custom settings filter");
+       Shot(f,"modified");
+       Keyboard(f,Keys.Escape);
+       Click(f,830,555);
+       Check(f.Command().EnvironmentVariables["ZONX_UI_TRAFFIC_DENSITY"]==null,"reset one option");
+       Check(f.Command().EnvironmentVariables["ZONX_UI_FRAME_RATE"]=="40","preserve other options");
+    }
+    string data=Path.Combine(root,"data","7952987A");
+    Directory.CreateDirectory(data);
+    File.WriteAllText(Path.Combine(data,"settings.ini"),"resolution = 1920x1080\nframe_generator = fsr\nframe_generation = 2x\nreflex = off\n");
+    using(var f=new ZonXForm(root,new string[0])){
+       Click(f,25,620);
+       Click(f,50,397);Shot(f,"tools");
+       Click(f,800,230);
+       Check(f.Command().EnvironmentVariables["ZONX_UI_WORLD_MENU"]=="0","one click hides cheats");
+       Keyboard(f,Keys.Enter);
+       Check(f.Command().EnvironmentVariables["ZONX_UI_WORLD_MENU"]==null,"one key restores cheats");
+       Click(f,50,290);Shot(f,"performance-auto");
+       var auto=(System.Collections.Generic.Dictionary<string,string>)typeof(ZonXForm).GetField("inherited",flags).GetValue(f);
+       Check(auto["FRAME_GENERATOR"]=="FSR"&&auto["FRAME_GENERATION"]=="2x"&&auto["RESOLUTION"]=="1920x1080","saved F10 preview");
+       var env=f.Command().EnvironmentVariables;
+       Check(env["ZONX_UI_FRAME_GENERATOR"]==null&&env["ZONX_UI_FRAME_GENERATION"]==null,"auto values are previews only");
+       Click(f,50,173);Shot(f,"display-auto");
+       Keyboard(f,Keys.Control|Keys.F);
+       foreach(var key in new[]{Keys.F,Keys.R,Keys.A,Keys.M,Keys.E})Keyboard(f,key);
+       Shot(f,"find");
     }
     Console.WriteLine("PASS");return 0;
  }catch(Exception e){Console.WriteLine(e);return 1;}

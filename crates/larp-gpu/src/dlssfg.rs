@@ -515,7 +515,7 @@ fn models_place(folder_named: bool) -> &'static str {
     if named {
         "the model folder LARP_DLSS_PATH"
     } else {
-        "larp.exe's folder, as LARP_DLSS_PATH names no model folder"
+        "ZonX.exe's folder, as LARP_DLSS_PATH names no model folder"
     }
 }
 
@@ -719,7 +719,7 @@ mod dlssg_version_tests {
             count_note(None, false, || "its version is not known".to_owned()).expect("a note");
         assert!(
             note.ends_with(
-                "nvngx_dlssg.dll in larp.exe's folder, as LARP_DLSS_PATH names no model folder; its version is not known"
+                "nvngx_dlssg.dll in ZonX.exe's folder, as LARP_DLSS_PATH names no model folder; its version is not known"
             ),
             "{note}"
         );
@@ -731,7 +731,7 @@ mod dlssg_version_tests {
         assert_eq!(models_place(true), "the model folder LARP_DLSS_PATH");
         assert_eq!(
             models_place(false),
-            "larp.exe's folder, as LARP_DLSS_PATH names no model folder"
+            "ZonX.exe's folder, as LARP_DLSS_PATH names no model folder"
         );
     }
 
@@ -1703,9 +1703,14 @@ impl Presenting {
                     for (plane, viewed) in &pictures.over {
                         crate::planes::record(host, list, ui, size, UI_FORMAT, plane, *viewed, true);
                     }
-                    list.ResourceBarrier(&[transition(ui, D3D12_RESOURCE_STATE_RENDER_TARGET, UI_STATE)]);
-                }
-                if crate::overlay::shown() {
+                    // Paint over all title planes, including cinematic letterboxing.
+                    let mut layer = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                    if crate::overlay::shown() {
+                        panel = crate::overlay::record_ui(host, list, &back, &mut state, format, size,
+                            Some((ui, &mut layer, UI_FORMAT)));
+                    }
+                    list.ResourceBarrier(&[transition(ui, layer, UI_STATE)]);
+                } else if crate::overlay::shown() {
                     panel = crate::overlay::record(host, list, &back, &mut state, format, size[0], size[1]);
                 }
                 to(&mut state, D3D12_RESOURCE_STATE_PRESENT);
@@ -2191,7 +2196,7 @@ mod give_up_tests {
         .expect("advice");
         assert!(
             said.starts_with(
-                "another version of nvngx_dlssg.dll in larp.exe's folder, as LARP_DLSS_PATH names no model folder (its \
+                "another version of nvngx_dlssg.dll in ZonX.exe's folder, as LARP_DLSS_PATH names no model folder (its \
                  version is not known), or another generator"
             ),
             "{said}"

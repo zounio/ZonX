@@ -901,7 +901,7 @@ pub fn menu_choices(
     card: Option<u64>,
 ) -> (larp_hle::pager::StreamBudget, Option<u64>) {
     #[cfg(windows)]
-    larp_hle::settings::shader_heap_is(crate::nvprofile::query_heap_mb("larp.exe"));
+    larp_hle::settings::shader_heap_is(crate::nvprofile::query_heap_mb("ZonX.exe"));
     let Ok(cfg) = larp_core::Config::load() else { return (stream.unwrap_or_default(), card) };
     let title_dir = exe.parent().unwrap_or(Path::new("."));
     let manifest = std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();

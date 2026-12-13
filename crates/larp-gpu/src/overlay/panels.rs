@@ -146,6 +146,11 @@ pub fn set(key: &str, value: &str) -> bool {
     true
 }
 
+/// The HUD is composited over cinematic bars. Keep equal margins on both axes.
+pub(super) fn edge_margin(height: u32) -> u32 {
+    (height / 108).max(1)
+}
+
 /// Where a box `(w, h)` goes in an output `(width, height)`: in the corner,
 /// `margin` from its edges (at the edge where it does not fit).
 pub(crate) fn place((w, h): (u32, u32), (width, height): (u32, u32), margin: u32) -> (u32, u32) {
