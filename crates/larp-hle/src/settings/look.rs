@@ -2756,6 +2756,23 @@ mod tests {
     }
 
     #[test]
+    fn every_visible_setting_has_explanatory_help() {
+        let mut s = preview_state();
+        let pages = tabs(&s);
+        s.menu.look.row.resize(pages.len(), 0);
+        for (page, tab) in pages.iter().enumerate() {
+            s.menu.look.tab = page;
+            for (row, item) in rows(tab).iter().enumerate() {
+                s.menu.look.row[page] = row;
+                let v = view(&s);
+                let help = v.help_text.trim();
+                assert!(!help.is_empty() && !help.starts_with("look.") && help != v.help_title, "{item:?}");
+                assert!(help.chars().any(char::is_alphabetic), "{item:?} has only numbers");
+            }
+        }
+    }
+
+    #[test]
     fn section_shortcuts_jump_to_the_correct_rows_without_changing_values() {
         let mut s = preview_state();
         for (i, page) in tabs(&s).iter().enumerate() {
