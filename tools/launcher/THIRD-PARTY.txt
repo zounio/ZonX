@@ -1,40 +1,27 @@
 ZonX 1.2.1 / Optional graphics components
 ==========================================
 
-The Multi-frame launcher and F10 pages are part of ZonX. They configure
+The Performance launcher and F10 pages are part of ZonX. They configure
 the following third-party software. Each component keeps its own license.
-The optional runtime is in bin\multiframe. Select Off to use the standard
+The optional runtime is in bin\multiframe. Select Custom to use the standard
 runtime. This release does not install a system-wide graphics component.
 
 OptiScaler by cdozdil and contributors
 GNU GPL v3. See Licenses\OptiScaler-GPL-3.0.txt under bin\multiframe.
-Unmodified OptiScaler.dll from the 2026-12-12 nightly, installed as dxgi.dll.
-Release https://github.com/optiscaler/OptiScaler-nightly/releases/tag/nightly-20261212
-Source https://github.com/optiscaler/OptiScaler/tree/30145a5d11241d025edfac37f164ee993f96aa69
-Archive OptiScaler-30145a5d-source.zip
-DLL SHA-256 4192D16901AD5B7912D7367378E33CF8C21DF275C2477544E443894DC4B49345
+Project https://github.com/optiscaler/OptiScaler
+Bundled build a50c3d8b is installed as bin\multiframe\dxgi.dll.
+Source https://github.com/optiscaler/OptiScaler/tree/a50c3d8b807792485facef07af26a3a4311b51a9
+Archive OptiScaler-a50c3d8b-source.zip
+DLL SHA-256 75291D1F0EBB936CE2C982568A87BD34CF7B9DE6220D11443C2A5BB5AA0D4155
+The build ID comes from the OptiScaler log. The source archive is an upstream
+snapshot. A reproducible binary build comparison has not been performed.
 
-DLSS Enabler by Artur Graniszewski and contributors
-GNU GPL v3. See Licenses\DLSS-Enabler-GPL-3.0.txt under bin\multiframe.
-Version 4.9.0.15, supplied as dlss-enabler-headless.dll. The FSR 3 and
-hybrid FSR 4 profiles use this interpolation provider.
-Binary https://github.com/ShyVortex/dlss-unlocked/blob/432cc59ce6d4fbd640e756558714ec0b0790cd97/Dll%20version/dlss-enabler.asi
-Upstream source for version 4.9.0.15
-https://github.com/artur-graniszewski/dlss-enabler-main/tree/62d32511805396d284bf5d60478f964d0ba8d228
-Archive DLSS-Enabler-62d32511-source.zip
-DLL SHA-256 F131734E9BF1FD191A9F60FAD54231CD88E45ADA3C957BD02C8763F8E9AD4440
+XeFGUnlock.asi v1.3.0
+Bundled in bin\multiframe\OptiScaler\plugins.
+SHA-256 6B1CD12AA59E72ABE4FBD3983CA871CC50DCFEFFF0087EC19ADD60BE7C950AE0
+The plugin changes Intel frame generation and pacing in the isolated
+process.
 
-Both DLLs are unsigned. The source archives are upstream snapshots.
-For the original submodules, clone the repositories at the commits above
-and run git submodule update --init --recursive. The Enabler tree also
-references https://github.com/gabime/spdlog at ae525b75c31adaad130dd4501d37ff632ec5eade
-for External/spdlog. No reproducible binary build comparison was performed.
-Source archives accompany the Windows packages on the same release page.
-
-AMD FidelityFX, Intel XeSS and DirectX are covered by the notices in
-bin\multiframe\Licenses. NVIDIA DLSS and Streamline components are provided
-under their respective NVIDIA terms in that directory and in
-bin\multiframe\OptiScaler\streamline. These SDK binaries retain their
-own terms and are excluded from the ZonX source license. Use of these
-components is subject to their respective licenses and restrictions.
-See also the license files in bin\fsr, bin\xess and bin\streamline.
+AMD FidelityFX, Intel XeSS, DirectX and NVIDIA DLSS are covered by the
+notices in bin\multiframe\Licenses. These SDK binaries retain their own
+terms and are excluded from the ZonX source license.

@@ -25,6 +25,8 @@ use crate::object::This;
 use crate::pipeline::host::HostPipeline;
 use crate::tablefill::Described;
 
+mod water;
+
 /// A root argument as the title set it.
 #[derive(Debug, Clone, Default)]
 enum Root {
@@ -7401,6 +7403,7 @@ impl State {
         &mut self,
         list: &HostList,
         (kind, stride, max): (u32, u32, u32),
+        buffer_start: u64,
         arguments: u64,
         count: Option<u64>,
     ) -> bool {
@@ -7479,6 +7482,13 @@ impl State {
             why("no host signature");
             return false;
         }
+        // Keep the selected record consistent across refresh, split and execution.
+        let water = if kind == DISPATCH && max == 1 && count.is_none() {
+            self.water_arguments(p, &water::Records { buffer_start, address: arguments, bytes: len }, args.span())
+        } else {
+            None
+        };
+        let arguments = water.as_ref().map_or(arguments, |r| r.address);
         let offset = args.offset(arguments);
         // A dispatch by a program that takes the number of its first group,
         // which may have more groups than the host runs in one dimension:
@@ -7491,7 +7501,8 @@ impl State {
         };
         let exempt = based
             .and(p.stages.first())
-            .and_then(|stage| crate::indirect::bounded(stage.shader.hash.as_str()));
+            .and_then(|stage| crate::indirect::bounded(stage.shader.hash.as_str()))
+            .filter(|_| !water.is_some_and(|r| r.needs_split));
         let parts = based
             .filter(|_| exempt.is_none() && has_host_signature(DISPATCH, crate::indirect::PART_BYTES as u32));
         let (clamped, at) = {

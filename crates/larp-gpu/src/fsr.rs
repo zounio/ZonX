@@ -182,10 +182,45 @@ struct Runtime {
     max_render: [u32; 2],
     max_upscale: [u32; 2],
     title_version: Option<u32>,
-    /// Force `reset = 1` on the first dispatch after adopting from cache.
-    reset_next: AtomicBool,
     /// One caller at a time (`crate::ffx::Api`).
-    context: Mutex<ffx::Context>,
+    context: Mutex<Upscaler>,
+}
+
+// Adapted from skuza-oss/vodka v0.7.1 (0585b408). Order failures, cache
+// reuse and history resets with the SDK dispatch under the same lock.
+struct Upscaler {
+    handle: ffx::Context,
+    gap: bool,
+}
+
+impl Upscaler {
+    fn record(&mut self, requested: bool, dispatch: impl FnOnce(&mut ffx::Context, bool) -> u32) -> (u32, bool) {
+        let reset = requested || self.gap;
+        let result = dispatch(&mut self.handle, reset);
+        self.gap = result != ffx::OK;
+        (result, reset)
+    }
+}
+
+impl Runtime {
+    fn missed(&self) {
+        self.context.lock().unwrap_or_else(|e| e.into_inner()).gap = true;
+    }
+}
+
+#[test]
+fn history_reset_survives_skips_and_dispatch_errors_until_success() {
+    let mut up = Upscaler { handle: std::ptr::null_mut(), gap: false };
+    let mut other = Upscaler { handle: std::ptr::null_mut(), gap: false };
+    assert_eq!(up.record(false, |_, _| ffx::OK), (ffx::OK, false));
+    up.gap = true; // Missing resources or a cached context.
+    assert_eq!(up.record(false, |_, _| ffx::ERROR), (ffx::ERROR, true));
+    assert_eq!(other.record(false, |_, _| ffx::OK), (ffx::OK, false));
+    assert_eq!(up.record(false, |_, _| ffx::OK), (ffx::OK, true));
+    assert_eq!(up.record(false, |_, _| ffx::OK), (ffx::OK, false));
+    assert_eq!(up.record(true, |_, _| ffx::OK), (ffx::OK, true));
+    assert_eq!(up.record(false, |_, _| ffx::ERROR), (ffx::ERROR, false));
+    assert_eq!(up.record(false, |_, _| ffx::OK), (ffx::OK, true));
 }
 
 /// 1-slot reusable FidelityFX upscaler runtime cache across frame resets.
@@ -207,7 +242,7 @@ impl Drop for Runtime {
         let Some(api) = ffx::api(self.library) else { return };
         let context = self.context.get_mut().unwrap_or_else(|e| e.into_inner());
         // SAFETY: a context the runtime made, used by nothing still to run.
-        let result = unsafe { (api.destroy)(context, std::ptr::null()) };
+        let result = unsafe { (api.destroy)(&mut context.handle, std::ptr::null()) };
         if result != ffx::OK {
             tracing::warn!(result, upscaler = self.library.name(), "upscaler: a FidelityFX context could not be destroyed");
         }
@@ -223,7 +258,7 @@ pub(crate) struct Context {
 impl Drop for Context {
     fn drop(&mut self) {
         if let Some(rt) = self.runtime.take() {
-            rt.reset_next.store(true, Relaxed);
+            rt.missed();
             let old = CACHED_RUNTIME.lock().unwrap_or_else(|e| e.into_inner()).replace(rt);
             drop(old);
         }
@@ -255,6 +290,21 @@ unsafe extern "C" fn message(kind: u32, text: *const u16) {
     let text = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) });
     let kind = if kind == 0 { "error" } else { "warning" };
     tracing::warn!(kind, "upscaler: the FidelityFX runtime says: {}", text.trim_end());
+}
+
+fn preferred_upscaler(request: Option<&str>, old_radeon: bool) -> Option<&str> {
+    match request.map(str::trim) {
+        None | Some("" | "auto") => old_radeon.then_some("3.1"),
+        other => other,
+    }
+}
+
+#[test]
+fn fsr_version_respects_explicit_choices_and_old_radeon_defaults() {
+    assert_eq!(preferred_upscaler(None, true), Some("3.1"));
+    assert_eq!(preferred_upscaler(Some("auto"), false), None);
+    assert_eq!(preferred_upscaler(Some("4"), true), Some("4"));
+    assert_eq!(preferred_upscaler(Some("3.1.6"), false), Some("3.1.6"));
 }
 
 /// The version description in the chain of the title's creation, if it has
@@ -319,22 +369,22 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
         }
     }
     let mut version_desc = UpscaleVersion { header: Header::new(ffx::CREATE_UPSCALE_VERSION), version: version.unwrap_or(0) };
-    let mut override_desc = std::env::var("LARP_FSR_VERSION")
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .and_then(|want| {
-            ffx::versions(library, ffx::CREATE_UPSCALE)
-                .into_iter()
-                .find(|(_, name)| name == &want || name.starts_with(&format!("{want}.")))
-                .map(|(id, name)| {
-                    tracing::info!(requested = %want, selected = %name, id = format_args!("{id:#x}"), "FSR: overriding upscaler version (LARP_FSR_VERSION)");
-                    ffx::OverrideVersion {
-                        header: Header::new(ffx::OVERRIDE_VERSION),
-                        version_id: id,
-                    }
-                })
-        });
+    let request = std::env::var("LARP_FSR_VERSION").ok();
+    let old_radeon = library == ffx::Library::Amd && matches!(
+        crate::host::host().and_then(|h| h.amd_asic_family()),
+        Some(crate::ags::AsicFamily::Rdna | crate::ags::AsicFamily::Rdna2)
+    );
+    let mut override_desc = preferred_upscaler(request.as_deref(), old_radeon).and_then(|want| {
+        let selected = ffx::versions(library, ffx::CREATE_UPSCALE)
+            .into_iter()
+            .find(|(_, name)| name == want || name.starts_with(&format!("{want}.")));
+        let Some((id, name)) = selected else {
+            tracing::warn!(requested = want, "FSR upscaler version unavailable, using SDK selection");
+            return None;
+        };
+        tracing::info!(requested = want, selected = %name, "FSR upscaler version selected");
+        Some(ffx::OverrideVersion { header: Header::new(ffx::OVERRIDE_VERSION), version_id: id })
+    });
     if version.is_some() {
         if let Some(ref mut ov) = override_desc {
             version_desc.header.next = &mut ov.header;
@@ -396,8 +446,7 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
                 max_render: title.max_render,
                 max_upscale: title.max_upscale,
                 title_version: version,
-                reset_next: AtomicBool::new(false),
-                context: Mutex::new(context),
+                context: Mutex::new(Upscaler { handle: context, gap: false }),
             })),
         },
         ffx::OK,
@@ -426,7 +475,7 @@ pub(crate) fn query(ctx: &Context, desc: *mut u8) -> Option<u32> {
     copy[1] = 0;
     let mut context = runtime.context.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: the runtime's context and a description of the type it names.
-    let result = unsafe { (api.query)(&mut *context, copy.as_mut_ptr().cast()) };
+    let result = unsafe { (api.query)(&mut context.handle, copy.as_mut_ptr().cast()) };
     // `ffxQueryDescUpscaleGetJitterOffset`: header, index and phase count (one word), then the
     // title's two output pointers (as `crate::dlss::query` reads them). The title asks at the
     // start of its frame, before its reflections: the frame's jitter for the reflection
@@ -505,15 +554,18 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             );
         }
     }
-    let Some(runtime) = ctx.runtime.clone() else {
-        SKIPPED.fetch_add(1, Relaxed);
-        return ffx::ERROR;
-    };
-    let Some(api) = ffx::api(runtime.library) else { return ffx::ERROR };
     let mut code = ffx::ERROR;
     let mut ran = false;
     crate::list::with_state(title_list, |list, state| {
         ran = true;
+        let Some((runtime, api)) = ctx.runtime.as_ref().and_then(|rt| ffx::api(rt.library).map(|api| (rt, api))) else {
+            if let Some(rt) = &ctx.runtime {
+                rt.missed();
+            }
+            SKIPPED.fetch_add(1, Relaxed);
+            crate::dlssfg::missed_upscale(title_list);
+            return;
+        };
         // Time the dispatch as its own zone in the `LARP_CARD_TIMES` sums.
         crate::cardzones::own(list, "layer: upscaler (FSR)");
         let named = title.resources.map(|r| r.resource as This);
@@ -556,16 +608,13 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                     d.pre_exposure = pre_exposure;
                 }
             }
-            if runtime.reset_next.swap(false, Relaxed) {
-                d.reset = 1;
-            }
             let mut context = runtime.context.lock().unwrap_or_else(|e| e.into_inner());
             let prepared_reactive = if runtime.library == ffx::Library::Amd && host[4].is_none() {
                 if let Some(host_color) = host[0] {
                     crate::fsr_reactive::generate(
                         list,
                         api,
-                        &mut context,
+                        &mut context.handle,
                         ctx_flags,
                         host_color,
                         d.resources[0],
@@ -581,13 +630,16 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 d.resources[4] = ffx::resource(&mask.texture, ffx::STATE_COMPUTE_READ);
                 generated_reactive = true;
             }
-            // SAFETY: the runtime's context, an open host list and live
-            // host resources.
-            result = Some(unsafe { (api.dispatch)(&mut *context, &d.header) });
+            result = Some(context.record(title.reset != 0, |handle, reset| {
+                d.reset = u8::from(reset);
+                // SAFETY: the runtime's context, an open host list and live host resources.
+                unsafe { (api.dispatch)(handle, &d.header) }
+            }));
             if let Some(mask) = prepared_reactive {
                 crate::fsr_reactive::finish(list, mask);
             }
         } else {
+            runtime.missed();
             SKIPPED.fetch_add(1, Relaxed);
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Relaxed) {
@@ -622,12 +674,17 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 }
             }
         }
-        let Some(result) = result else { return };
+        let Some((result, reset)) = result else {
+            crate::dlssfg::missed_upscale(title_list);
+            crate::cardzones::own(list, crate::cardzones::AFTER_UPSCALER);
+            return;
+        };
         // The runtime left the list in a state of its own.
         state.after_foreign(list);
         // The list's run needs the context: destroyed only after it.
         list.hold(Box::new(runtime.clone()));
         if result != ffx::OK {
+            crate::dlssfg::missed_upscale(title_list);
             once_failed("dispatching", result);
             crate::cardzones::own(list, crate::cardzones::AFTER_UPSCALER);
             return;
@@ -649,7 +706,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 vectors_scale: title.vectors_scale,
                 jitter: title.jitter,
                 frame_ms: title.frame_ms,
-                reset: title.reset != 0,
+                reset,
                 planes: title.planes,
                 fov: title.fov,
                 depth_inverted: ctx_flags & DEPTH_INVERTED != 0,
@@ -660,6 +717,9 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         crate::cardzones::own(list, crate::cardzones::AFTER_UPSCALER);
     });
     if !ran {
+        if let Some(rt) = &ctx.runtime {
+            rt.missed();
+        }
         SKIPPED.fetch_add(1, Relaxed);
     }
     code

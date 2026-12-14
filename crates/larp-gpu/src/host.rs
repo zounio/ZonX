@@ -18106,6 +18106,12 @@ impl Host {
             .map_or(0, |d| d.DedicatedVideoMemory as u64)
     }
 
+    pub(crate) fn amd_device_id(&self) -> Option<u32> {
+        // SAFETY: the adapter stays alive for the lifetime of the host.
+        let desc = unsafe { self.adapter.as_ref()?.GetDesc1() }.ok()?;
+        (desc.VendorId == 0x1002).then_some(desc.DeviceId)
+    }
+
     /// Whether the host GPU adapter is an AMD GPU (`VendorId == 0x1002`).
     pub(crate) fn is_amd(&self) -> bool {
         self.adapter

@@ -126,7 +126,10 @@ if ($CpuSample) {
     $env:LARP_CPU_SAMPLE_OUT = Join-Path (Join-Path $here 'logs') 'cpu-sample.txt'
 }
 # Optional A/B switches (off by default unless noted):
-$env:LARP_FEED_DIRECT = '1'       # #1931 direct-write fed heap over GPU_UPLOAD (needs SAM/ReBAR; falls back to copies without)
+# KittyGasm 2.1.2 flicker workaround. Use queued heap updates and the copy
+# queue by default. Advanced can opt back into either path independently.
+$env:LARP_FEED_DIRECT = '0'
+$env:LARP_COPY_ON_GRAPHICS = '0'
 $env:LARP_UNIFORM_LOADS = '1'       # #1001 AMD scalar compute loads (shader-cache change)
 # $env:LARP_RESIDENCY_PRIORITY = '0'# #1450 WDDM residency priorities (on by default; Low sysmem tier omitted)
 # $env:LARP_FG_CAR_FIX = '0'        # #1784 FSR 4.0.2 FG car disocclusion fix (on by default; also _CAR_SHADOW, _EDGE_FIX)
@@ -246,8 +249,6 @@ $env:LARP_TIMER_RES_US = '500'
 # --- v1.3.0 RC 7 (EXPERIMENTAL): RDNA 4 Wave32 + Agility SDK 1.621.0 + aiming/streaming stutter fixes ---
 # Native SM 6.6 Wave32 mesh shaders (cuts mesh VGPR pressure and doubles occupancy on RDNA 4; shader-cache change).
 $env:LARP_MESH_WAVE32 = '1'
-# Route small/heap buffer copies onto the graphics queue to eliminate cross-queue SDMA/WDDM fence stalls.
-$env:LARP_COPY_ON_GRAPHICS = '1'
 
 Set-ZonXOptions
 # The original package shipped 6236 for both profiles. It cannot lower
@@ -312,7 +313,8 @@ if (-not (Test-Path -LiteralPath $settings)) {
     Write-Host 'warning: tree or imposter quality is raised in data\7952987A\settings.ini; trees can vanish while they load. Set both to default (F10).' -ForegroundColor Yellow
 }
 try {
-    $larp = Get-ZonXPlayRuntime $bin
+    $gpuLog = if (!$NoPrewarm -and $prewarmCode -eq 0) { Join-Path $logs 'prewarm.log' }
+    $larp = Get-ZonXPlayRuntime $bin $gpuNames $gpuLog
 } catch {
     Set-Content -LiteralPath (Join-Path $logs 'multiframe.log') -Value $_.Exception.Message -Encoding UTF8
     throw

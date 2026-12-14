@@ -4,7 +4,9 @@ ZonX runs an Xbox Series (GDK, x64) title natively on Windows. The game's own x6
 
 **This repository contains no game files, code or assets.** It is not affiliated with or endorsed by the game's developer or publisher.
 
-**ZonX 1.2.1** adds an optional Multi-frame page to the launcher and F10. Press **Insert** to open it directly. The new page saves your choices for the next launch. See the [F10 settings guide](docs/settings-1.2.md).
+**ZonX 1.2.1** brings upscaling, frame generation and Anti-Lag 2 together under **Performance**. Press **Insert** or open **F10 → Performance**. See the [settings guide](docs/settings-1.2.md) and [Windows downloads](https://github.com/zounio/ZonX/releases/tag/v1.2.1).
+
+Both Windows packages include [OptiScaler](https://github.com/optiscaler/OptiScaler) by **cdozdil and the OptiScaler contributors**. Their work powers the FSR 3×, FSR 4× and DLSS + OptiScaler profiles. See the [component credits and licenses](tools/launcher/THIRD-PARTY.txt) and [OptiScaler source](https://github.com/optiscaler/OptiScaler/tree/a50c3d8b807792485facef07af26a3a4311b51a9).
 
 ## Community and support
 
@@ -16,7 +18,7 @@ ZonX runs an Xbox Series (GDK, x64) title natively on Windows. The game's own x6
 - D3D12.X to host D3D12 translation, with an Xbox-to-host shader translator and a pipeline/shader cache.
 - Shader and pipeline prewarm before each launch, so first-time compilation does not cause in-game stutter.
 - AMD FSR 4.1.2 upscaling (3.1.6 fallback), with automatic reactive-mask generation.
-- Frame generation: FSR 2x, and MVFG up to 6x where available.
+- Frame generation with AMD FSR at 2×, OptiScaler with XeFG at up to 4×, and MVFG at up to 6× where available.
 - XeSS 2.0.2, and DLSS where an NGX runtime is present.
 - Raster, ray-tracing and indirect-draw paths, plus VRAM budgeting for the card.
 - AMD GPU Services (AGS) device creation and GPU detection, HDR10 mastering metadata.

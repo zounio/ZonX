@@ -345,6 +345,10 @@ pub(crate) fn save_created() {
         Some(Err(e)) => tracing::warn!(error = %e, "pipeline creations: the list for the next start is not saved"),
         _ => {}
     }
+    save_manifest();
+}
+
+pub(super) fn save_manifest() {
     match super::manifest::flush() {
         Some(Ok(entries)) => tracing::debug!(entries, "pipeline warm manifest: saved for the next start"),
         Some(Err(e)) => tracing::warn!(error = %e, "pipeline warm manifest: not saved"),
@@ -1160,7 +1164,7 @@ pub(crate) fn save_soon() {
         return;
     }
     let written = COUNTS.written.load(Relaxed);
-    if !super::created::waiting() && WRITTEN.load(Relaxed) == written {
+    if !super::created::waiting() && WRITTEN.load(Relaxed) == written && !super::manifest::waiting() {
         return;
     }
     LAST.store(now, Relaxed);

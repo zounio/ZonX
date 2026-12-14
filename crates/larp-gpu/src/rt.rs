@@ -1334,10 +1334,14 @@ fn ended(at: u64, gone: Option<Structure>) {
     // Only top levels live in `HEAP_SLOTS.built`; skip locking `HEAP_SLOTS` when ending a
     // bottom level.
     let is_top = gone.as_ref().is_none_or(|s| s.top);
-    if is_top
-        && let Some(old) = heap_slots().as_mut().and_then(|s| s.built.remove(&at))
-    {
-        crate::host::retire(old);
+    if is_top {
+        let old = heap_slots().as_mut().and_then(|s| {
+            s.builds.remove(&at);
+            s.built.remove(&at)
+        });
+        if let Some(old) = old {
+            crate::host::retire(old);
+        }
     }
     #[cfg(feature = "diagnostics")]
     {
@@ -1937,6 +1941,50 @@ struct Slots {
     by_handle: HashMap<u64, (u64, Option<Shown>)>,
     /// By title address, the newest top level whose build has finished: what a slot shows.
     built: HashMap<u64, Shown>,
+    builds: HashMap<u64, BuildOrder>,
+}
+
+// A title address may be freed and reused before the completion callback.
+// The epoch belongs to the allocation. Replaying a list gets a new submission number.
+#[derive(Default)]
+struct BuildOrder {
+    epoch: Arc<()>,
+    submitted: u64,
+    completed: u64,
+}
+
+impl BuildOrder {
+    fn submit(&mut self, epoch: &Arc<()>) -> Option<u64> {
+        if !Arc::ptr_eq(&self.epoch, epoch) {
+            return None;
+        }
+        self.submitted += 1;
+        Some(self.submitted)
+    }
+
+    fn complete(&mut self, epoch: &Arc<()>, serial: u64) -> bool {
+        if !Arc::ptr_eq(&self.epoch, epoch) || serial <= self.completed {
+            return false;
+        }
+        self.completed = serial;
+        true
+    }
+}
+
+#[test]
+fn tlas_rebuild_rejects_late_callbacks_and_address_reuse() {
+    let mut builds = BuildOrder::default();
+    let first = builds.epoch.clone();
+    let one = builds.submit(&first).unwrap();
+    let two = builds.submit(&first).unwrap();
+    assert!(builds.complete(&first, two));
+    assert!(!builds.complete(&first, one));
+    let three = builds.submit(&first).unwrap();
+    assert!(builds.complete(&first, three));
+    builds = BuildOrder::default();
+    assert!(builds.submit(&first).is_none());
+    assert!(!builds.complete(&first, three));
+    assert_eq!(Arc::strong_count(&first), 1);
 }
 
 // SAFETY: D3D12 objects are free-threaded.
@@ -1998,10 +2046,8 @@ pub(crate) fn show(handle: u64, title: u64, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> 
     Some(resource)
 }
 
-/// The top level at `dest` was built on `l` into `gpu` (its name), its bytes' span `span`: if
-/// the slots of `dest` do not show it yet (its first build), they show it once `l`'s
-/// submission has finished ([`Remake`]), the empty top level until then; else they keep what
-/// it holds now.
+/// Keep the last completed top level visible until this submission finishes.
+/// An in-place rebuild changes its bottom-level dependencies even at the same GPU address.
 fn shown_built(
     l: &HostList,
     dest: u64,
@@ -2010,38 +2056,22 @@ fn shown_built(
     span: &Option<Arc<Span>>,
     holds: &Option<Arc<Holds>>,
 ) {
-    {
-        let mut s = heap_slots();
-        if let Some(s) = s.as_mut()
-            && s.built.get(&dest).is_some_and(|b| b.gpu == gpu)
-        {
-            // Built in place: the slots show this buffer already, and keep what it holds now
-            // (the bottom levels of before go once the submissions running now have finished;
-            // a list that binds the slots keeps them too, `heap_structures`).
-            let shown = s.built.get_mut(&dest).into_iter().chain(
-                s.by_handle.values_mut().filter(|(t, _)| *t == dest).filter_map(|(_, now)| now.as_mut()),
-            );
-            for now in shown.filter(|n| n.gpu == gpu) {
-                if let Some(old) = std::mem::replace(&mut now.holds, holds.clone()) {
-                    crate::host::retire(old);
-                }
-                if let Some(old) = std::mem::replace(&mut now.span, span.clone()) {
-                    crate::host::retire(old);
-                }
-            }
-            return;
-        }
-    }
+    let epoch = heap_slots().get_or_insert_with(Slots::default)
+        .builds.entry(dest).or_default().epoch.clone();
     let shown = Shown { resource: resource.clone(), gpu, span: span.clone(), holds: holds.clone() };
     l.defer_host(move || {
+        let serial = heap_slots().as_mut().and_then(|s| s.builds.get_mut(&dest)?.submit(&epoch));
+        let Some(serial) = serial else { return };
         H[H_RETIRED].fetch_add(1, Ordering::Relaxed);
-        crate::host::retire(Remake { dest, shown: Some(shown.clone()) });
+        crate::host::retire(Remake { dest, epoch: epoch.clone(), serial, shown: Some(shown.clone()) });
     });
 }
 
 /// Dropped when the submission that builds a top level has finished: the slots of `dest` show it.
 struct Remake {
     dest: u64,
+    epoch: Arc<()>,
+    serial: u64,
     shown: Option<Shown>,
 }
 
@@ -2049,19 +2079,31 @@ impl Drop for Remake {
     fn drop(&mut self) {
         let Some(shown) = self.shown.take() else { return };
         H[H_RUN].fetch_add(1, Ordering::Relaxed);
-        let handles: Vec<u64> = {
-            let mut s = heap_slots();
-            let s = s.get_or_insert_with(Slots::default);
-            let gpu = shown.gpu;
-            if let Some(old) = s.built.insert(self.dest, shown) {
-                crate::host::retire(old);
+        let mut retired = Vec::new();
+        let mut handles = Vec::new();
+        {
+            let mut slots = heap_slots();
+            let Some(s) = slots.as_mut() else { return };
+            if !s.builds.get_mut(&self.dest).is_some_and(|b| b.complete(&self.epoch, self.serial)) {
+                return;
             }
-            s.by_handle
-                .iter()
-                .filter(|(_, (title, now))| *title == self.dest && now.as_ref().is_none_or(|n| n.gpu != gpu))
-                .map(|(&h, _)| h)
-                .collect()
-        };
+            if let Some(old) = s.built.insert(self.dest, shown.clone()) {
+                retired.push(old);
+            }
+            for (&handle, (title, now)) in &mut s.by_handle {
+                if *title != self.dest {
+                    continue;
+                }
+                if let Some(view) = now.as_mut().filter(|v| v.gpu == shown.gpu) {
+                    retired.push(std::mem::replace(view, shown.clone()));
+                } else {
+                    handles.push(handle);
+                }
+            }
+        }
+        if !retired.is_empty() {
+            crate::host::retire(retired);
+        }
         // Only a slot that still holds a view of this top level: one the title wrote with
         // another view since leaves the registry.
         let (now, stale): (Vec<u64>, Vec<u64>) =
@@ -4042,6 +4084,14 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                     },
                 )
             };
+            // A direct bind may still use the previous TLAS while its rebuild is queued.
+            // Keep each previous dependency set on the recording list, including A → B → C.
+            if let Some(previous) = old.as_ref().filter(|s| job.top && s.top && s.gpu == gpu) {
+                keep_span(l, &previous.span);
+                if let Some(h) = &previous.holds {
+                    keep_holds(l, h);
+                }
+            }
             drop(old);
             scratch_at.push((scratch_pos, need.max(1), size.max(1)));
             descs.push((

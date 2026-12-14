@@ -134,29 +134,59 @@ fn session(t: u32) -> u32 {
     t / 3
 }
 
-/// Frame generation now: frames shown for each of the title's (0: off), its name, whether it is
-/// AMD's (one added to each), and whether Streamline presents the generated frames (our presents
-/// then count only the title's).
-pub(super) fn generation() -> (u32, &'static str, bool, bool) {
+fn optiscaler_rate(value: Option<&str>) -> u32 {
+    match value {
+        Some("2") => 2,
+        Some("3") => 3,
+        Some("4") => 4,
+        _ => 0,
+    }
+}
+
+/// Multiplier, provider and whether output FPS must be estimated from base FPS.
+pub(super) fn generation() -> (u32, &'static str, bool) {
+    // The launcher sets this only for the isolated OptiScaler presenter. Its
+    // extra frames don't pass through presented(), and the game FG setting is off.
+    static EXTERNAL: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    let rate = *EXTERNAL.get_or_init(|| optiscaler_rate(std::env::var("ZONX_XEFG_RATE").ok().as_deref()));
+    if rate > 1 {
+        return (rate, "XeFG", true);
+    }
     if crate::xefg::on() {
         let n = crate::xefg::shown_per_frame();
-        return if n > 1 { (n, "XeSS", false, false) } else { (0, "", false, false) };
+        return if n > 1 { (n, "XeSS", false) } else { (0, "", false) };
     }
     if crate::slfg::live() {
         let n = crate::slfg::shown_per_frame();
-        return if n > 1 { (n, "DLSS", false, true) } else { (0, "", false, true) };
+        return if n > 1 { (n, "DLSS", true) } else { (0, "", true) };
     }
     match crate::dlssfg::running() {
         Some(g) => (
             crate::dlssfg::generated_each() + 1,
             g.name(),
-            matches!(g, crate::dlssfg::Generator::Fsr | crate::dlssfg::Generator::Ditto),
             // AMD's swap chain (`LARP_FSR_FG_PROXY`) presents the generated frames itself, as
             // Streamline does.
             matches!(g, crate::dlssfg::Generator::Fsr) && crate::dlssfg::amd_presents_generated(),
         ),
-        None => (0, "", false, false),
+        None => (0, "", false),
     }
+}
+
+pub(super) fn output_rate(base: f64, multiplier: u32, estimated: bool, counted: f64) -> f64 {
+    if multiplier < 2 { base } else if estimated { base * f64::from(multiplier) } else { counted }
+}
+
+#[test]
+fn hud_generation_rates() {
+    for (profile, expected) in [("2", 55.0), ("3", 82.5), ("4", 110.0)] {
+        let rate = optiscaler_rate(Some(profile));
+        assert_eq!(output_rate(27.5, rate, true, 27.5), expected);
+    }
+    for off in [None, Some(""), Some("1"), Some("5"), Some("4x")] {
+        assert_eq!(optiscaler_rate(off), 0);
+    }
+    assert_eq!(output_rate(27.5, 2, false, 51.0), 51.0);
+    assert_eq!(output_rate(27.5, 0, false, 0.0), 27.5);
 }
 
 /// Whether the performance panel is currently open.
@@ -766,10 +796,11 @@ mod sampler {
                 }
                 (n, sum) = (n + 1, sum + ms);
             }
-            let (each, _, _, streamline) = super::generation();
-            let shown = if streamline {
-                // (Streamline presents the generated frames itself: the title's rate times them.)
-                (each > 1 && n > 0).then(|| f64::from(n) * 1000.0 / f64::from(sum) * f64::from(each))
+            let (each, _, estimated) = super::generation();
+            let shown = if estimated {
+                (each > 1 && n > 0 && sum > 0.0).then(|| {
+                    super::output_rate(f64::from(n) * 1000.0 / f64::from(sum), each, true, 0.0)
+                })
             } else {
                 match (self.presents.front(), self.presents.back()) {
                     (Some(&(t0, c0)), Some(&(t1, c1))) if each > 0 && t1 > t0 => {
@@ -785,7 +816,8 @@ mod sampler {
                 let mut after = rate.chars().count() as u16 * 2 + 1;
                 head.push(span(0, rate, Tone::Heading));
                 if let Some(shown) = shown {
-                    let shown = format!("({shown:.0} out)");
+                    let prefix = if estimated { "~" } else { "" };
+                    let shown = format!("({prefix}{shown:.0} out)");
                     let width = shown.chars().count() as u16;
                     head.push(span(after, shown, Tone::Rgb(GENERATED)));
                     after += width + 1;
@@ -985,7 +1017,7 @@ mod sampler {
             // (FSR's as AMD's runtime named it for the context it made) and
             // the frames shown for each of the title's.
             let (fg, fg_tone) = match super::generation() {
-                (shown, name, _, _) if shown > 1 => {
+                (shown, name, _) if shown > 1 => {
                     let name = match name {
                         "FSR" => fsr(crate::dlssfg::fsr_version_made()),
                         other => other.to_owned(),

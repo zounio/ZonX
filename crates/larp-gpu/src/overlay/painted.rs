@@ -105,21 +105,14 @@ impl Recorder {
         let screen = (presents - presents0) as f64 / secs;
         self.counts = (presents, now, 0);
         let lows = super::perf::frame_lows(self.minute.iter().map(|f| f.1));
-        let (times, _, amd, streamline) = super::perf::generation();
+        let (times, _, estimated) = super::perf::generation();
         let (_, height) = output();
         Snapshot {
             fps: title,
             frame_ms: if title > 0.0 { 1000.0 / title } else { 0.0 },
             low1_fps: lows.map_or(0.0, |[ms, _, _]| 1000.0 / f64::from(ms)),
-            generation: (times, amd),
-            // (Through Streamline our presents are the title's: the generated ones are its own.)
-            screen_fps: if times > 1 && streamline {
-                title * f64::from(times)
-            } else if times > 1 {
-                screen
-            } else {
-                title
-            },
+            generation: (times, estimated),
+            screen_fps: super::perf::output_rate(title, times, estimated, screen),
             counted: lows.is_some(),
 
             height,
@@ -294,7 +287,7 @@ mod tests {
                 fps: 60.0,
                 frame_ms: 16.7,
                 low1_fps: 56.0,
-                generation: (2, false),
+                generation: (2, true),
                 screen_fps: 120.0,
                 counted: true,
                 height: h,

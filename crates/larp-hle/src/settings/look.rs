@@ -231,22 +231,17 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         "look.tab.graphics",
         &[
             ("look.section.detail", &["+graphics_preset", "texture_detail", "taa",
-                "upscaler", "scaling_mode", "upscaler_mode", "upscaler_sharpening"]),
+                "scaling_mode", "upscaler_mode", "upscaler_sharpening"]),
             ("look.section.population", &["crowd_density", "traffic_density", "weather_fix"]),
         ],
     ),
     (
         "look.tab.performance",
         &[
-            ("look.section.generation", &["frame_generation", "frame_generator", "+fg_backend", "+mfg_unlocker",
-                "antilag2", "reflex"]),
+            ("look.section.smoother", &["+mfg_mode", "+mfg_fsr_rate", "+mfg_rate", "upscaler", "+fsr_version",
+                "frame_generator", "frame_generation", "antilag2", "reflex"]),
+            ("look.section.generation", &["+fg_backend", "+mfg_unlocker"]),
             ("look.section.memory", &["+stream_budget", "+card_budget", "*heap", "nvapi_cvv"]),
-        ],
-    ),
-    (
-        "look.tab.multiframe",
-        &[
-            ("look.section.smoother", &["+mfg_mode", "+mfg_rate", "+mfg_hud", "+mfg_menu"]),
         ],
     ),
     (
@@ -494,6 +489,11 @@ fn star_item(k: &str) -> Option<Item> {
     }
 }
 
+fn multiframe_mode(s: &State) -> &'static str {
+    let i = super::extra::start("mfg_mode").unwrap();
+    super::extra::STARTS[i].values[super::extra::current(s, i)].0
+}
+
 fn push_layout_item(
     k: &str,
     page: Page,
@@ -505,6 +505,19 @@ fn push_layout_item(
         return Some(item);
     }
     if let Some(key) = k.strip_prefix('+') {
+        if match key {
+            "fsr_version" => match multiframe_mode(s) {
+                "FSR" => super::extra::current(s, super::extra::start("mfg_fsr_rate").unwrap()) != 0,
+                "Off" => opt_of(s, "upscaler").and_then(value_of) != Some(2.0),
+                _ => true,
+            },
+            "mfg_rate" => multiframe_mode(s) != "DLSS",
+            "mfg_fsr_rate" => multiframe_mode(s) != "FSR",
+            "fg_backend" | "mfg_unlocker" => multiframe_mode(s) != "Off",
+            _ => false,
+        } {
+            return None;
+        }
         let idx = super::extra::start(key);
         debug_assert!(
             idx.is_some() && larp_game::settings::SETTINGS.iter().all(|s| s.key != key),
@@ -515,6 +528,10 @@ fn push_layout_item(
     debug_assert!(!k.starts_with('*'), "unknown marker {k}");
     let o = find(k).filter(|&o| s.opts[o].def.page == page)?;
     placed[o] = true;
+    // Profile overrides must not resurface under Other or in search.
+    if matches!(k, "upscaler" | "frame_generator" | "frame_generation") && multiframe_mode(s) != "Off" {
+        return None;
+    }
     Some(Item::Opt(o))
 }
 
@@ -525,7 +542,7 @@ fn tabs(s: &State) -> Vec<Tab> {
 
 pub(super) fn focus_multiframe(s: &mut State) -> bool {
     let pages = tabs(s);
-    let Some(tab) = pages.iter().position(|t| t.name == "look.tab.multiframe") else { return false };
+    let Some(tab) = pages.iter().position(|t| t.name == "look.tab.performance") else { return false };
     let look = &mut s.menu.look;
     if look.tab == tab && look.in_category { return false; }
     look.reset_nav();
@@ -707,6 +724,15 @@ fn command_label(opt: &super::Opt, choice: usize) -> String {
     chars.next().map(|ch| ch.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
 }
 
+// Only MVFG offers five and six times the base rate. Preserve its saved
+// multiplier while a different method is selected.
+fn choice_count(s: &State, opt: &super::Opt) -> usize {
+    if opt.def.key == "frame_generation" && opt_of(s, "frame_generator").and_then(value_of) != Some(3.0) {
+        return opt.def.choices.len().min(4);
+    }
+    opt.def.choices.len()
+}
+
 /// How many values a row has and the index of the one it has, in the order
 /// the help lists them; none for a row whose value is not chosen here.
 fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
@@ -716,9 +742,11 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
             if opt.def.key == "wanted" {
                 Some((opt.def.choices.len() - 1, opt.wanted.unwrap_or(1).saturating_sub(1)))
             } else if momentary(opt) || opt.launch.is_some() {
-                Some((opt.def.choices.len(), opt.wanted.unwrap_or(0)))
+                let n = choice_count(s, opt);
+                Some((n, opt.wanted.unwrap_or(0).min(n.saturating_sub(1))))
             } else {
-                Some((opt.def.choices.len() + 1, menu::index(opt.wanted)))
+                let n = choice_count(s, opt);
+                Some((n + 1, menu::index(opt.wanted).min(n)))
             }
         }
         Item::Style => Some((2, usize::from(menu::classic(s)))),
@@ -727,7 +755,7 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
             let now = super::extra::asked().or(super::extra::heap().flatten());
             Some((super::extra::HEAPS.len(), super::extra::HEAPS.iter().position(|&mb| Some(mb) == now).unwrap_or(0)))
         }
-        Item::Start(i) if !super::extra::fixed(i) => Some((super::extra::choices(s, i).len(), super::extra::current(s, i))),
+        Item::Start(i) if !super::extra::fixed(i) => Some((super::extra::STARTS[i].values.len(), super::extra::current(s, i))),
         Item::See => Some((menu::SEES.len(), menu::SEES.iter().position(|&v| v == menu::see(s)).unwrap_or(0))),
         Item::Console if !menu::console_fixed() => Some((2, usize::from(menu::series_s(s)))),
         Item::KeyboardDriving => Some((2, usize::from(mouse::keyboard_driving_wanted()))),
@@ -942,7 +970,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 s.menu.note = Some(t("look.start.fixed").to_owned());
             }
             Some(&Item::Start(i)) => {
-                let n = super::extra::choices(s, i).len();
+                let n = super::extra::STARTS[i].values.len();
                 let now = super::extra::current(s, i);
                 let default = super::extra::default_of(&super::extra::STARTS[i]);
                 let to = if act & RESET != 0 { default } else if back { (now + n - 1) % n } else { (now + 1) % n };
@@ -1021,7 +1049,6 @@ struct Line {
     values: Vec<String>,
     control: Control,
     dim: bool,
-    pending: bool,
 }
 
 /// What the picture shows, read from the state under its lock, so that the
@@ -1150,7 +1177,6 @@ fn view(s: &State) -> View {
                 values: style_words.to_vec(),
                 control: Control::Choice,
                 dim: false,
-                pending: false,
             },
             Item::Export => Line {
                 label: t("look.share.export.label").to_owned(),
@@ -1158,7 +1184,6 @@ fn view(s: &State) -> View {
                 values: vec![t("look.share.export.value").to_owned()],
                 control: Control::Choice,
                 dim: false,
-                pending: false,
             },
             Item::Import => Line {
                 label: t("look.share.import.label").to_owned(),
@@ -1166,7 +1191,6 @@ fn view(s: &State) -> View {
                 values: vec![t("look.share.import.value").to_owned()],
                 control: Control::Choice,
                 dim: false,
-                pending: false,
             },
             Item::Restart => Line {
                 label: t("look.restart.label").to_owned(),
@@ -1174,7 +1198,6 @@ fn view(s: &State) -> View {
                 values: vec![t("look.restart.value").to_owned()],
                 control: Control::Choice,
                 dim: false,
-                pending: false,
             },
             Item::FactoryReset => Line {
                 label: t("look.factory_reset.label").to_owned(),
@@ -1182,18 +1205,15 @@ fn view(s: &State) -> View {
                 values: vec![t("look.factory_reset.value").to_owned()],
                 control: Control::Choice,
                 dim: false,
-                pending: false,
             },
             Item::KeyboardDriving => {
                 let on = mouse::keyboard_driving_wanted();
-                let pending = needs_restart(item);
                 Line {
                     label: t("controls.keyboard_driving.label").to_owned(),
                     value: t(if on { "menu.choice.on" } else { "menu.choice.off" }).to_owned(),
                     values: vec![t("menu.choice.off").to_owned(), t("menu.choice.on").to_owned()],
                     control: Control::Switch(on),
                     dim: false,
-                    pending,
                 }
             }
             Item::Text => Line {
@@ -1202,11 +1222,9 @@ fn view(s: &State) -> View {
                 values: TEXTS.iter().map(|x| t(x.1).to_owned()).collect(),
                 control: Control::Choice,
                 dim: false,
-                pending: false,
             },
             Item::Heap => {
                 let read = super::extra::heap();
-                let pending = needs_restart(item);
                 let shown = super::extra::asked().map(Some).or(read);
                 Line {
                     label: t("look.heap.label").to_owned(),
@@ -1214,14 +1232,13 @@ fn view(s: &State) -> View {
                     values: super::extra::HEAPS.iter().map(|&mb| heap_name(Some(mb))).collect(),
                     control: Control::Choice,
                     dim: read.is_none(),
-                    pending,
                 }
             }
             Item::Start(i) => {
                 let o = &super::extra::STARTS[i];
                 let at = super::extra::current(s, i);
                 let fixed = super::extra::fixed(i);
-                let values: Vec<String> = super::extra::choices(s, i).iter().map(|v| super::extra::name(v.1).to_owned()).collect();
+                let values: Vec<String> = super::extra::STARTS[i].values.iter().map(|v| super::extra::name(v.1).to_owned()).collect();
                 let off_on = o.values.len() == 2 && o.values.iter().all(|v| v.1.starts_with("menu.choice.o"));
                 Line {
                     label: t(&format!("look.start.{}.label", o.key)).to_owned(),
@@ -1229,7 +1246,6 @@ fn view(s: &State) -> View {
                     control: if off_on { Control::Switch(o.values[at].1 == "menu.choice.on") } else { Control::Choice },
                     values,
                     dim: fixed,
-                    pending: false,
                 }
             }
             Item::See => Line {
@@ -1238,23 +1254,20 @@ fn view(s: &State) -> View {
                 values: menu::SEES.iter().map(|v| format!("{v} %")).collect(),
                 control: Control::Choice,
                 dim: false,
-                pending: false,
             },
             Item::Console => {
                 let chosen = menu::series_s(s);
-                let pending = needs_restart(item);
                 Line {
                     label: t("look.console.label").to_owned(),
                     value: console_words[usize::from(chosen)].clone(),
                     values: console_words.to_vec(),
                     control: Control::Choice,
                     dim: menu::console_fixed(),
-                    pending,
                 }
             }
             Item::Action(o, choice) => Line {
                 label: command_label(&s.opts[o], choice), value: t("look.run").into(), values: Vec::new(),
-                control: Control::Run, dim: false, pending: false,
+                control: Control::Run, dim: false,
             },
             Item::Opt(o) => {
                 let opt = &s.opts[o];
@@ -1266,7 +1279,6 @@ fn view(s: &State) -> View {
                         values: vec![text.clone()],
                         control: Control::Choice,
                         dim: true,
-                        pending: false,
                     },
                     None if momentary(opt) => Line {
                         label,
@@ -1274,17 +1286,15 @@ fn view(s: &State) -> View {
                         values: Vec::new(),
                         control: Control::Browse,
                         dim: false,
-                        pending: false,
                     },
                     None => {
                         let values: Vec<String> = std::iter::once(value_label(opt))
-                            .chain((0..opt.def.choices.len()).map(|i| opt.display_text(Some(i))))
+                            .chain((0..choice_count(s, opt)).map(|i| opt.display_text(Some(i))))
                             .collect();
                         let control = switch_state(opt).map_or(Control::Choice, Control::Switch);
-                        let pending = needs_restart(item);
                         let values: Vec<String> = values.into_iter().enumerate().map(|(j, v)| with_size(s, opt, j.checked_sub(1), v)).collect();
-                        let value = values[menu::index(opt.wanted)].clone();
-                        Line { label, value, values, control, dim: unused(s, opt), pending }
+                        let value = values[menu::index(opt.wanted).min(values.len() - 1)].clone();
+                        Line { label, value, values, control, dim: unused(s, opt) }
                     }
                 }
             }
@@ -1386,7 +1396,7 @@ fn view(s: &State) -> View {
             (
                 t(&format!("look.start.{}.label", o.key)).to_owned(),
                 t(&format!("look.start.{}.about", o.key)).to_owned(),
-                super::extra::choices(s, i).iter().enumerate().map(|(j, v)| (super::extra::name(v.1).to_owned(), j == at)).collect(),
+                super::extra::STARTS[i].values.iter().enumerate().map(|(j, v)| (super::extra::name(v.1).to_owned(), j == at)).collect(),
                 notes,
             )
         }
@@ -1434,7 +1444,9 @@ fn view(s: &State) -> View {
                 options.push((with_size(s, opt, None, name), opt.wanted.is_none()));
             }
             let start = usize::from(opt.def.key == "wanted");
-            options.extend((start..opt.def.choices.len()).map(|i| (with_size(s, opt, Some(i), opt.display_text(Some(i))), !momentary(opt) && opt.wanted == Some(i))));
+            let count = choice_count(s, opt);
+            let selected = opt.wanted.map(|v| v.min(count.saturating_sub(1)));
+            options.extend((start..count).map(|i| (with_size(s, opt, Some(i), opt.display_text(Some(i))), !momentary(opt) && selected == Some(i))));
             let mut notes = Vec::new();
             if matches!(opt.def.key, "scaling_mode" | "upscaler_mode") {
                 let (w, h) = output_size(s);
@@ -1501,13 +1513,18 @@ fn view(s: &State) -> View {
         }).collect(),
         sections: tabs[tab].sections.iter().map(|section| {
             if section.title == "look.section.smoother" {
-                let i = super::extra::start("mfg_mode").unwrap();
-                if super::extra::current(s, i) != 0 {
-                    let rate = super::extra::start("mfg_rate").unwrap();
-                    let token = super::extra::choices(s, rate)[super::extra::current(s, rate)].0;
+                let mode = multiframe_mode(s);
+                if matches!(mode, "FSR" | "DLSS") {
+                    let rate = super::extra::start(if mode == "FSR" { "mfg_fsr_rate" } else { "mfg_rate" }).unwrap();
+                    let token = super::extra::STARTS[rate].values[super::extra::current(s, rate)].0;
                     let extra = token.as_bytes()[0] - b'1';
-                    let noun = if extra == 1 { "frame" } else { "frames" };
-                    return format!("Next launch   /   1 game frame + {extra} generated {noun}");
+                    if extra == 0 {
+                        return "Upscaling only".to_owned();
+                    }
+                    if mode == "FSR" && extra == 1 {
+                        return "FSR 2x   /   AMD".to_owned();
+                    }
+                    return format!("{mode}   /   XeFG {}x", extra + 1);
                 }
             }
             t(section.title).to_owned()
@@ -2568,7 +2585,6 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
             let name = c.fitted(&line.label, font, geo.s(818.0));
             c.text(geo.x(left + 26.0), mid, &name, font, ink);
             let end = geo.x(left + 26.0) + c.width(&name, font);
-            if line.pending { c.disc(end + geo.s(12.0), mid, geo.s(4.0), PINK); }
             draw_control(&mut c, geo, line.control, &line.value, &line.values, mid, arrow, picked, line.dim, label_font, end, yes_no);
             if let Some(hm) = hits.as_deref_mut() {
                 let area = |a,b| rect(a, y, b, y + row_box);
@@ -2975,7 +2991,6 @@ mod tests {
             values: vec!["a".into(), "b".into()],
             control,
             dim: false,
-            pending: true,
         };
         View {
             search: None,
@@ -3115,17 +3130,42 @@ mod tests {
         s.path = dir.join("data/7952987A/settings.ini");
         assert!(focus_multiframe(&mut s));
         let v = view(&s);
-        assert_eq!(v.lines.len(), 4);
-        assert_eq!(v.lines[1].value, "4x hybrid");
-        assert_eq!(v.lines[1].values.len(), 3);
+        assert_eq!(v.lines.len(), 5);
+        assert!(matches!(rows(&tabs(&s)[s.menu.look.tab])[3], Item::Opt(i) if s.opts[i].def.key == "antilag2"));
+        assert_eq!(v.lines[2].values, ["Auto", "3.1", "4.x"]);
+        act_on(&mut s, DOWN);
         act_on(&mut s, DOWN);
         act_on(&mut s, RIGHT);
-        assert_eq!(view(&s).lines[1].value, "6x hybrid");
+        assert_eq!(view(&s).lines[2].value, "3.1");
+        act_on(&mut s, UP);
+        act_on(&mut s, UP);
+        assert_eq!(v.lines[0].values, ["Custom", "FSR", "DLSS + OptiScaler"]);
+        assert_eq!(v.lines[1].value, "2x");
+        assert_eq!(v.lines[1].values, ["2x", "3x", "4x"]);
+        act_on(&mut s, DOWN);
+        for expected in ["3x", "4x", "2x", "3x"] {
+            act_on(&mut s, RIGHT);
+            assert_eq!(view(&s).lines[1].value, expected);
+            assert_eq!(view(&s).lines.len(), if expected == "2x" { 5 } else { 4 });
+        }
         act_on(&mut s, UP);
         act_on(&mut s, RIGHT);
+        let v = view(&s);
+        assert_eq!(v.lines[1].value, "4x");
+        assert_eq!(v.lines[1].values, ["1x", "2x", "3x", "4x"]);
+        act_on(&mut s, DOWN);
+        act_on(&mut s, RIGHT);
+        assert_eq!(view(&s).lines[1].value, "1x");
+        act_on(&mut s, UP);
         let text = std::fs::read_to_string(&ini).unwrap();
-        assert!(text.contains("RESOLUTION=2560x1600") && text.contains("MFG_MODE=FSR 3 MFG") && text.contains("MFG_RATE=6x"));
-        assert_eq!(view(&s).lines[1].values.len(), 5);
+        assert!(text.contains("RESOLUTION=2560x1600") && text.contains("MFG_MODE=DLSS"));
+        assert!(text.contains("FSR_VERSION=3.1"));
+        assert!(text.contains("MFG_RATE=1x") && text.contains("MFG_FSR_RATE=3x"));
+        act_on(&mut s, RIGHT);
+        assert_eq!(view(&s).lines[0].value, "Custom");
+        assert!(view(&s).lines.len() > 2);
+        act_on(&mut s, RIGHT);
+        assert_eq!(view(&s).lines[1].value, "3x");
         std::fs::remove_file(ini).unwrap();
         std::fs::remove_file(dir.join("bin/zonx.ps1")).unwrap();
         std::fs::remove_dir(dir.join("bin")).unwrap();
@@ -3504,11 +3544,11 @@ mod tests {
     fn look_picture() {
         let Some(path) = std::env::var_os("LARP_MENU_SHOT") else { return };
         let mut s = preview_state();
-        let pages = tabs(&s);
-        s.menu.look.row = vec![0; pages.len()];
         if let Ok(mode) = std::env::var("ZONX_MFG_PREVIEW") {
             s.menu.launcher.set(HashMap::from([("mfg_mode".to_owned(), mode), ("mfg_rate".to_owned(), "4x".to_owned())])).unwrap();
         }
+        let pages = tabs(&s);
+        s.menu.look.row = vec![0; pages.len()];
         if let Ok(page) = std::env::var("LARP_SHOT_PAGE") {
             s.menu.look.tab = pages.iter().position(|tab| tab.name == page).expect("unknown preview page");
         }

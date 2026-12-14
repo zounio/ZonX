@@ -602,6 +602,9 @@ pub(super) fn water_fallback_load(hash: u64, offset: usize) -> bool {
 }
 
 #[cfg(test)]
+mod water_tests;
+
+#[cfg(test)]
 mod water_fallback_tests {
     use super::{WATER_RESOLVE, water_fallback_load};
 

@@ -297,7 +297,8 @@ struct Translate<F> {
     /// The converter's name: the translation or its quad mask variant.
     id: &'static str,
     translate: F,
-    ran: AtomicBool,
+    // Each lookup owns its converter. Keep the successful result until persistence completes.
+    translated: OnceLock<HostShader>,
 }
 
 impl<F: Fn(&[u8]) -> Result<HostShader, String> + Send + Sync> Converter for Translate<F> {
@@ -309,10 +310,11 @@ impl<F: Fn(&[u8]) -> Result<HostShader, String> + Send + Sync> Converter for Tra
         2
     }
     fn convert(&self, input: &[u8]) -> anyhow::Result<Vec<u8>> {
-        self.ran.store(true, Ordering::Relaxed);
         let shader = (self.translate)(&input[KEYED..]).map_err(anyhow::Error::msg)?;
         let _zone = larp_tracy::zone!("shader cache: encode");
-        Ok(encode(&shader))
+        let bytes = encode(&shader);
+        let _ = self.translated.set(shader);
+        Ok(bytes)
     }
 }
 
@@ -338,29 +340,36 @@ fn cached(
 ) -> Result<(HostShader, bool), String> {
     let input = [&build[..], &[u8::from(wave32)], &[u8::from(diagnostics)], &rules[..], container].concat();
     debug_assert_eq!(input.len(), KEYED + container.len());
-    let converter = Translate {
+    let mut converter = Translate {
         id,
         translate,
-        ran: AtomicBool::new(false),
+        translated: OnceLock::new(),
     };
     for _ in 0..2 {
-        let path = cache
-            .get_or_convert(&converter, &input)
-            .map_err(|e| format!("{e:#}"))?;
+        let path = match cache.get_or_convert(&converter, &input) {
+            Ok(path) => path,
+            Err(error) => {
+                let Some(shader) = converter.translated.into_inner() else {
+                    return Err(format!("{error:#}"));
+                };
+                static WARNED: OnceLock<()> = OnceLock::new();
+                WARNED.get_or_init(|| tracing::warn!(%error, "shader cache write failed, using translated shader and retrying on next lookup"));
+                MISSES.fetch_add(1, Ordering::Relaxed);
+                return Ok((shader, false));
+            }
+        };
+        if let Some(shader) = converter.translated.take() {
+            MISSES.fetch_add(1, Ordering::Relaxed);
+            return Ok((shader, false));
+        }
         let read = {
             let _zone = larp_tracy::zone!("shader cache: read");
             std::fs::read(&path).ok().and_then(|b| decode(&b))
         };
         if let Some(shader) = read {
-            let ran = converter.ran.load(Ordering::Relaxed);
-            let (counter, what) = if ran {
-                (&MISSES, "translated and cached")
-            } else {
-                (&HITS, "from the cache")
-            };
-            counter.fetch_add(1, Ordering::Relaxed);
-            tracing::trace!(path = %path.display(), "shader cache: {what}");
-            return Ok((shader, !ran));
+            HITS.fetch_add(1, Ordering::Relaxed);
+            tracing::trace!(path = %path.display(), "shader cache: from the cache");
+            return Ok((shader, true));
         }
         tracing::debug!(path = %path.display(), "shader cache: entry unreadable, translated again");
         let _ = std::fs::remove_file(&path);
@@ -581,6 +590,33 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
         constant_reads,
         slot_views,
     })
+}
+
+#[test]
+fn shader_write_failure_preserves_translation_and_retries() {
+    let dir = std::env::temp_dir().join(format!("zonx-write-failure-{}", std::process::id()));
+    let cache = Cache::open(&dir).unwrap();
+    // A regular file in place of the cache root reliably prevents writes, even as administrator.
+    std::fs::remove_dir(&dir).unwrap();
+    std::fs::write(&dir, b"blocked").unwrap();
+    let calls = AtomicU64::new(0);
+    let load = || cached(&cache, "write-test", &[0; 32], false, false, &[0; 32], b"abc", |_| {
+        calls.fetch_add(1, Ordering::Relaxed);
+        Ok(HostShader {
+            stage: HwStage::Cs, dxil: vec![1, 2, 3], user_data: vec![], samplers: vec![],
+            static_samplers: vec![], root_cbvs: vec![], root_srvs: vec![], root_uavs: vec![],
+            root_indexed_views: vec![], half_views: vec![], half_accesses: 0,
+            lds_meetings: [0; 2], constant_reads: vec![], slot_views: vec![],
+        })
+    });
+    let (shader, hit) = load().unwrap();
+    assert!(!hit && shader.dxil == [1, 2, 3]);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    std::fs::remove_file(&dir).unwrap();
+    assert!(!load().unwrap().1);
+    assert!(load().unwrap().1);
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg(test)]

@@ -1971,6 +1971,13 @@ pub fn prewarm_catalog(jobs: Option<usize>) -> Result<PrewarmReport, String> {
 
     super::blobs::flush();
     super::created::flush();
+    // Headless preparation exits without the gameplay shutdown checkpoint.
+    // A cached-only pass may have learned an entire new profile.
+    super::blobs::save_manifest();
+    tracing::info!(
+        manifest_skipped = super::manifest::SKIPPED.load(Ordering::Relaxed),
+        "pipeline warm manifest: prewarm complete"
+    );
 
     let listed = LISTED_COUNT.load(Ordering::Relaxed);
     let compiled = super::blobs::MADE.load(Ordering::Relaxed).saturating_sub(made_before) as usize;
@@ -3049,8 +3056,7 @@ fn say_drained() {
 }
 
 /// Breakable-glass alpha prepass pixel shader that crashes AMD's `amdxc64`
-/// shader compiler on RX 9060 XT / 9070 XT (RDNA 3/4). Skipped automatically
-/// on AMD GPUs unless `LARP_AMD_GLASS_PREPASS=1`.
+/// shader compiler on some RDNA 4 drivers. Only tested RDNA 3 IDs opt in automatically.
 const AMD_GLASS_PREPASS: &str = "cad3ecfdcdcf2a7d";
 
 /// The title's heat-haze pass (the shimmer drawn over hot air): left out by default on every card,
@@ -3102,14 +3108,34 @@ fn leave_out() -> &'static [String] {
     })
 }
 
-fn amd_glass_left_out(shaders: &[Arc<Shader>]) -> bool {
-    static KEEP: OnceLock<bool> = OnceLock::new();
-    if *KEEP.get_or_init(|| std::env::var_os("LARP_AMD_GLASS_PREPASS").is_some_and(|v| v == "1")) {
-        return false;
+// Device list from CNF-KittyGasm 2.1.2. A forced generation label is not a PCI ID.
+fn keep_amd_glass(device: u32, choice: Option<&str>) -> bool {
+    match choice {
+        Some("0") => false,
+        Some("1") => true,
+        _ => matches!(device, 0x744c | 0x747e | 0x73f0 | 0x7480 | 0x7483 | 0x7499 | 0x749f),
     }
-    static IS_AMD: OnceLock<bool> = OnceLock::new();
-    let is_amd = *IS_AMD.get_or_init(|| crate::host::host().is_some_and(|h| h.is_amd()));
-    is_amd && shaders.iter().any(|s| s.hash.eq_ignore_ascii_case(AMD_GLASS_PREPASS))
+}
+
+fn amd_glass_left_out(shaders: &[Arc<Shader>]) -> bool {
+    static SKIP: OnceLock<bool> = OnceLock::new();
+    *SKIP.get_or_init(|| {
+        crate::host::host().and_then(|host| host.amd_device_id()).is_some_and(|id| {
+            !keep_amd_glass(id, std::env::var("LARP_AMD_GLASS_PREPASS").ok().as_deref())
+        })
+    }) && shaders.iter().any(|s| s.hash.eq_ignore_ascii_case(AMD_GLASS_PREPASS))
+}
+
+#[test]
+fn glass_prepass_is_opt_in_outside_validated_amd_devices() {
+    for id in [0x744c, 0x747e, 0x73f0, 0x7480, 0x7483, 0x7499, 0x749f] {
+        assert!(keep_amd_glass(id, None));
+        assert!(!keep_amd_glass(id, Some("0")));
+    }
+    for id in [0, 0x7550, 0xffff] {
+        assert!(!keep_amd_glass(id, None));
+        assert!(keep_amd_glass(id, Some("1")));
+    }
 }
 
 /// Mesh program at whose `DispatchMesh` AMD's RX 9000 driver loses the device (page fault, 0x887A0006): GPU crash

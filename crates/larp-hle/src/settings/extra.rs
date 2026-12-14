@@ -41,20 +41,19 @@ const ON_OFF: &[(&str, &str)] = &[("1", "menu.choice.on"), ("0", "menu.choice.of
 pub(super) const STARTS: &[Start] = &[
     Start {
         key: "mfg_mode", store: Store::Launcher, first: None,
-        values: &[("Off", "Off (use Performance)"), ("FSR 4", "FSR 4"), ("FSR 3 MFG", "FSR 3"),
-            ("DLSS MFG", "DLSS (GeForce RTX)"), ("FSR + XeFG", "FSR + Intel XeFG"), ("DLSS + XeFG", "DLSS + Intel XeFG")],
+        values: &[("Off", "Custom"), ("FSR", "FSR"), ("DLSS", "DLSS + OptiScaler")],
     },
     Start {
         key: "mfg_rate", store: Store::Launcher, first: None,
-        values: &[("2x", "2x"), ("3x", "3x"), ("4x", "4x"), ("5x", "5x"), ("6x", "6x")],
+        values: &[("1x", "1x"), ("2x", "2x"), ("3x", "3x"), ("4x", "4x")],
     },
     Start {
-        key: "mfg_hud", store: Store::Launcher, first: None,
-        values: &[("Automatic", "menu.choice.auto"), ("On", "menu.choice.on"), ("Off", "menu.choice.off")],
+        key: "mfg_fsr_rate", store: Store::Launcher, first: None,
+        values: &[("2x", "2x"), ("3x", "3x"), ("4x", "4x")],
     },
     Start {
-        key: "mfg_menu", store: Store::Launcher, first: None,
-        values: &[("Insert", "menu.choice.on"), ("Off", "menu.choice.off")],
+        key: "fsr_version", store: Store::Launcher, first: None,
+        values: &[("Auto", "Auto"), ("3.1", "3.1"), ("4", "4.x")],
     },
     Start {
         key: "vehicle_auto_center",
@@ -314,21 +313,9 @@ fn launcher_value<'a>(s: &'a State, key: &str) -> Option<&'a str> {
         text.trim_start_matches('\u{feff}').lines().filter_map(|line| {
             let (k, v) = line.split_once('=')?;
             let k = k.trim().to_ascii_lowercase();
-            k.starts_with("mfg_").then(|| (k, v.trim().to_owned()))
+            (k.starts_with("mfg_") || k == "fsr_version").then(|| (k, v.trim().to_owned()))
         }).collect()
     }).get(key).map(String::as_str)
-}
-
-pub(super) fn choices(s: &State, i: usize) -> &'static [(&'static str, &'static str)] {
-    let o = &STARTS[i];
-    if o.key == "mfg_rate" {
-        match launcher_value(s, "mfg_mode") {
-            Some("FSR 4") => return &[("2x", "2x"), ("4x", "4x hybrid"), ("6x", "6x hybrid")],
-            Some("FSR + XeFG" | "DLSS + XeFG") => return &o.values[..3],
-            _ => {}
-        }
-    }
-    o.values
 }
 
 /// The index of a start option's value as kept (0, the default, when not kept).
@@ -343,12 +330,15 @@ pub(super) fn current(s: &State, i: usize) -> usize {
     }
     let kept = match o.store {
         Store::Launcher => {
-            let Some(v) = launcher_value(s, o.key) else { return 0 };
-            let values = choices(s, i);
-            if o.key == "mfg_rate" {
-                return values.iter().rposition(|(rate, _)| *rate <= v).unwrap_or(0);
-            }
-            return values.iter().position(|(token, _)| token.eq_ignore_ascii_case(v)).unwrap_or(0);
+            let Some(v) = launcher_value(s, o.key) else { return default_of(o) };
+            // Read the original 1.2.1 launch profiles without rewriting unrelated preferences.
+            let v = match (o.key, v) {
+                ("mfg_mode", "FSR 4" | "FSR 3 MFG" | "FSR + XeFG" | "XeFG") => "FSR",
+                ("mfg_mode", "DLSS MFG" | "DLSS + XeFG") => "DLSS",
+                ("mfg_rate", "5x" | "6x" | "5X" | "6X") => "4x",
+                _ => v,
+            };
+            return o.values.iter().position(|(token, _)| token.eq_ignore_ascii_case(v)).unwrap_or_else(|| default_of(o));
         }
         Store::Menu => menu::value(s, o.key),
         Store::Controls => controls_value(o.key),
@@ -384,7 +374,12 @@ fn set_live_control(key: &str, value: &str) -> Option<Result<PathBuf, String>> {
 /// The value an option has when the file has none: the first, but for the panels' size, whose
 /// default (100 %) is in the middle so that smaller sizes come before it.
 pub(super) fn default_of(o: &Start) -> usize {
-    if o.key == "panel_scale" { o.values.iter().position(|(v, _)| *v == "100").unwrap_or(0) } else { 0 }
+    let token = match o.key {
+        "panel_scale" => "100",
+        "mfg_rate" => "2x",
+        _ => return 0,
+    };
+    o.values.iter().position(|(v, _)| *v == token).unwrap_or(0)
 }
 
 /// Whether what goes first (the environment, the command line) fixes the option.
@@ -478,7 +473,7 @@ fn apply_live_start(o: &Start, to: usize, log: bool) {
 /// A start option set to its value `to` and kept.
 pub(super) fn set(s: &mut State, i: usize, to: usize) {
     let o = &STARTS[i];
-    let value = choices(s, i)[to].0;
+    let value = o.values[to].0;
     if o.key != "panel_shown" {
         match o.store {
             Store::Launcher => {

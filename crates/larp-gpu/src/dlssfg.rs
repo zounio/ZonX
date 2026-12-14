@@ -222,7 +222,7 @@ fn offered_by(generator: Generator) -> Result<u32, String> {
     }
     let raw = OFFERED[generator.index()].get().cloned().unwrap_or_else(|| Err(NO_UPSCALER.to_owned()))?;
     Ok(match generator {
-        Generator::Dlss => crate::mfg::effective_max_generated(raw).clamp(1, MOST_GENERATED),
+        Generator::Dlss => crate::mfg::effective_max_generated(raw).clamp(1, 3),
         _ => raw,
     })
 }
@@ -840,11 +840,16 @@ static COPIES: Mutex<Option<Arc<InputCopies>>> = Mutex::new(None);
 
 /// Inputs by the title list their dispatch was recorded into, until that
 /// list is submitted; and whether there are any.
-static PENDING: Mutex<Vec<(usize, Inputs)>> = Mutex::new(Vec::new());
+static PENDING: Mutex<Vec<(usize, Option<Inputs>)>> = Mutex::new(Vec::new());
 static PENDING_ANY: AtomicBool = AtomicBool::new(false);
 
-/// The inputs of the dispatch last submitted, until a present takes them.
-static SUBMITTED: Mutex<Option<Inputs>> = Mutex::new(None);
+/// No submission, a submitted miss, or a usable frame. Recording a miss
+/// must not invalidate another list's frame until the failed list is sent.
+static SUBMITTED: Mutex<Option<Option<Inputs>>> = Mutex::new(None);
+
+fn take_submitted() -> Option<Inputs> {
+    held(&SUBMITTED).take().flatten()
+}
 
 // Since the last report.
 /// By generator ([`Generator::index`]).
@@ -974,19 +979,27 @@ fn input_copies(depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Option<Arc<
 /// (`crate::cardzones`).
 pub(crate) const CARD_INPUTS: &str = "layer: frame generation's copies of depth and motion vectors";
 
+fn wants_inputs() -> bool {
+    generated_each() != 0 || crate::xefg::requested() || (crate::slfg::live() && asked() != 0)
+}
+
 /// The title's upscaler dispatch was answered on `list`, the host side of
 /// `title_list`: the frame's depth and motion vectors are copied where the
 /// dispatch stands, and its camera is read.
 pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
     // Streamline's frame generation (`crate::slfg`) tags the same copies.
-    if generated_each() == 0 && !crate::xefg::requested() && !(crate::slfg::live() && asked() != 0) {
+    if !wants_inputs() {
         return;
     }
     let _zone = larp_tracy::zone!("frame generation: copy the frame's inputs");
     let (Some(depth), Some(vectors)) = (crate::resource::host_resource(d.depth), crate::resource::host_resource(d.vectors)) else {
+        missed_upscale(title_list);
         return;
     };
-    let Some(copies) = input_copies(depth, vectors) else { return };
+    let Some(copies) = input_copies(depth, vectors) else {
+        missed_upscale(title_list);
+        return;
+    };
     const COPY_SOURCE: u32 = 0x800;
     crate::list::uses(list, d.depth, COPY_SOURCE);
     crate::list::uses(list, d.vectors, COPY_SOURCE);
@@ -1024,16 +1037,36 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
         vectors_at_output: d.vectors_at_output,
         camera: CAMERA_SOURCE.get().and_then(|read| read()),
     };
-    let key = title_list as usize;
-    let mut pending = held(&PENDING);
-    // A list may record another upscaler dispatch before it is submitted.
-    pending.retain(|(k, _)| *k != key);
-    if pending.len() >= 8 {
-        pending.remove(0);
-        UNSUBMITTED.fetch_add(1, Relaxed);
+    pending_input(title_list, Some(inputs));
+}
+
+// Adapted from skuza-oss/vodka v0.7.1 (0585b408). One entry per live
+// recording. List reset, destruction or submission removes it. Evicting
+// by count could lose a miss while other lists finish recording.
+pub(crate) fn missed_upscale(title_list: This) {
+    if wants_inputs() {
+        pending_input(title_list, None);
     }
-    pending.push((key, inputs));
+}
+
+fn pending_input(title_list: This, inputs: Option<Inputs>) {
+    if title_list.is_null() {
+        return;
+    }
+    let mut pending = held(&PENDING);
+    record_pending(&mut pending, title_list as usize, inputs, |i| &mut i.reset);
     PENDING_ANY.store(true, Relaxed);
+}
+
+fn carry_reset<T>(prior: Option<Option<T>>, next: &mut Option<T>, reset: impl Fn(&mut T) -> &mut bool) {
+    if let (Some(earlier), Some(input)) = (prior, next) {
+        *reset(input) |= earlier.is_none_or(|mut value| *reset(&mut value));
+    }
+}
+
+fn record_pending<T>(pending: &mut Vec<(usize, Option<T>)>, key: usize, mut inputs: Option<T>, reset: impl Fn(&mut T) -> &mut bool) {
+    carry_reset(take_pending(pending, key), &mut inputs, reset);
+    pending.push((key, inputs));
 }
 
 fn take_pending<T>(pending: &mut Vec<(usize, T)>, list: usize) -> Option<T> {
@@ -1048,7 +1081,9 @@ pub(crate) fn discard_recording(list: This) {
         return;
     }
     let mut pending = held(&PENDING);
-    let _ = take_pending(&mut pending, list as usize);
+    if take_pending(&mut pending, list as usize).is_some() {
+        UNSUBMITTED.fetch_add(1, Relaxed);
+    }
     PENDING_ANY.store(!pending.is_empty(), Relaxed);
 }
 
@@ -1064,7 +1099,7 @@ pub(crate) fn submitted(lists: &[This]) {
         if let Some(mut inputs) = take_pending(&mut pending, list as usize) {
             let mut submitted = held(&SUBMITTED);
             // A dispatch no present took: its reset still counts.
-            inputs.reset |= submitted.as_ref().is_some_and(|earlier| earlier.reset);
+            carry_reset(submitted.take(), &mut inputs, |i| &mut i.reset);
             *submitted = Some(inputs);
         }
     }
@@ -1072,6 +1107,31 @@ pub(crate) fn submitted(lists: &[This]) {
 }
 
 #[cfg(test)]
+#[test]
+fn missed_upscale_only_invalidates_its_own_submission() {
+    let mut pending = Vec::new();
+    let mut submitted = Some(Some(false));
+    record_pending(&mut pending, 1, Some(false), |r| r);
+    record_pending(&mut pending, 1, None, |r| r);
+    for k in 2..12 {
+        record_pending(&mut pending, k, Some(false), |r| r);
+    }
+    assert_eq!(take_pending(&mut pending, 2), Some(Some(false)));
+    assert_eq!(submitted, Some(Some(false)));
+    let mut miss = take_pending(&mut pending, 1).unwrap();
+    carry_reset(submitted.take(), &mut miss, |r| r);
+    submitted = Some(miss);
+    assert_eq!(submitted, Some(None));
+    let mut next = take_pending(&mut pending, 3).unwrap();
+    carry_reset(submitted.take(), &mut next, |r| r);
+    assert_eq!(next, Some(true));
+    record_pending(&mut pending, 4, None, |r| r);
+    record_pending(&mut pending, 4, Some(false), |r| r);
+    record_pending(&mut pending, 4, Some(false), |r| r);
+    assert_eq!(take_pending(&mut pending, 4), Some(Some(true)));
+    assert_eq!(take_pending(&mut pending, 4), None);
+}
+
 #[test]
 fn a_discarded_recording_has_no_inputs_when_its_list_is_reused() {
     let mut pending = vec![(1, "discarded recording"), (2, "another list")];
@@ -1097,7 +1157,7 @@ pub(crate) struct XefgInputs {
 }
 
 pub(crate) fn take_for_xefg() -> Option<XefgInputs> {
-    let input = held(&SUBMITTED).take()?;
+    let input = take_submitted()?;
     let view = View::of(input.camera.as_ref()?, &input)?;
     let flatten = |m: M4| std::array::from_fn(|i| m[i / 4][i % 4] as f32);
     Some(XefgInputs {
@@ -2435,7 +2495,7 @@ pub(crate) fn present(
         let step = clamp_step(p.step);
         p.interval = (p.interval + step) / 2;
     }
-    let inputs = held(&SUBMITTED).take();
+    let inputs = take_submitted();
     // Why this frame is presented as it is, if it is.
     let aside = |p: &mut Presenting, counter: &AtomicU64| {
         counter.fetch_add(1, Relaxed);
@@ -3380,7 +3440,7 @@ impl View {
 /// Streamline's frame generation; `None` without one or without a usable
 /// camera.
 pub(crate) fn for_streamline() -> Option<ForStreamline> {
-    let inputs = held(&SUBMITTED).take()?;
+    let inputs = take_submitted()?;
     let recorded = inputs.camera.as_ref().and_then(|camera| View::of(camera, &inputs));
     let camera = recorded.is_some();
     let Some(view) = recorded.or_else(|| View::projection_only(&inputs)) else {

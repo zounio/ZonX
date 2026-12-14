@@ -27,9 +27,9 @@ sealed partial class ZonXForm : Form
         }
     }
 
-    const int DisplayPage=1,PerformancePage=3,MultiPage=4,InputPage=6,AdvancedPage=7;
+    const int DisplayPage=1,PerformancePage=3,InputPage=5,AdvancedPage=6;
     const int NavStep=47;
-    readonly string[] pages={"Quick setup","Display","Graphics","Performance","Multi-frame","HUD & camera","Controls & tools","Advanced"};
+    readonly string[] pages={"Quick setup","Display","Graphics","Performance","HUD & camera","Controls & tools","Advanced"};
     readonly Option[][] options={
         new[]{
             new Option("Input method","CONTROLS","Automatic|Mouse & keyboard|Xbox controller|PlayStation controller|Gamepad (auto icons)","Choose gameplay controls and button icons. Mouse and keyboard always work in F10."),
@@ -41,9 +41,8 @@ sealed partial class ZonXForm : Form
         },
         new[]{
             new Option("Output resolution","RESOLUTION","Default|1280x720|1664x936|1920x1080|2560x1080|2560x1440|2560x1600|3440x1440|3840x1080|3840x1200|3840x1600|3840x2160|5120x1440","Choose the resolution sent to your monitor."),
-            new Option("Upscaler","UPSCALER","Default|DLSS|FSR|XeSS|DittoSR|Off","Choose a supported upscaler. Off uses the game's own scaling and ignores the render resolution."),
             new Option("Render resolution","UPSCALER_SCALE","Default|Native|Ultra quality|75%|Quality|Balanced|Performance|Ultra performance","Choose how many pixels the game renders before upscaling. Native keeps the full resolution."),
-            new Option("Upscaler sharpening","SHARPENING","Default|0|0.1|0.2|0.3|0.4|0.5|0.6|0.7|0.8|0.9|1","Higher values sharpen edges. Zero disables sharpening."),
+            new Option("Sharpening","SHARPENING","Default|0|0.1|0.2|0.3|0.4|0.5|0.6|0.7|0.8|0.9|1","Higher values sharpen edges. Zero disables sharpening."),
             new Option("HDR10 output","HDR","Default|On|Off","Enable HDR10 on a compatible display."),
             new Option("Exposure","EXPOSURE","Default|-2.0|-1.5|-1.0|-0.5|0.0|0.5|1.0|1.5|2.0","Adjust picture brightness in stops. Zero keeps the original exposure.")
         },
@@ -55,18 +54,17 @@ sealed partial class ZonXForm : Form
             new Option("Dark screen edges","DARK_EDGES","Default|On|Off","Experimental. Turn back on if you see square artifacts at the screen edges.")
         },
         new[]{
-            new Option("Frame generation multiplier","FRAME_GENERATION","Default|Off|2x|3x|4x|5x|6x","At 2×, one extra frame is displayed per rendered frame. Higher values can increase latency."),
+            new Option("Graphics profile","MFG_MODE","Off|FSR|DLSS",""),
+            new Option("DLSS multiplier","MFG_RATE","1x|2x|3x|4x","1× uses upscaling alone. 2× to 4× use XeFG. OptiScaler uses DLSS on RTX and FSR on Radeon.") { Index=1 },
+            new Option("FSR multiplier","MFG_FSR_RATE","2x|3x|4x","2× uses AMD frame generation with a separate HUD. 3× and 4× use XeFG through OptiScaler."),
+            new Option("Upscaler","UPSCALER","Default|DLSS|FSR|XeSS|DittoSR|Off","Choose a supported upscaler. Off uses the game's own scaling and ignores the render resolution."),
             new Option("Frame generation method","FRAME_GENERATOR","Default|DLSS|FSR|XeSS|MVFG|Ditto","Choose which technology creates extra frames. Use Auto to let ZonX choose a compatible method."),
-            new Option("FSR generation version","FSR_FG_VERSION","4.0.2|3.1.6","Only affects the FSR method. Keep the current version unless you see glitches."),
+            new Option("Frame generation multiplier","FRAME_GENERATION","Default|Off|2x|3x|4x|5x|6x","At 2×, one extra frame is displayed per rendered frame. Higher values can increase latency."),
+            new Option("FSR upscaler version","FSR_VERSION","Auto|3.1|4","Auto prefers FSR 3.1 on RDNA 1 and 2. Choose 4.x on supported hardware. This controls image scaling only."),
+            new Option("FSR frame generation version","FSR_FG_VERSION","4.0.2|3.1.6","Only affects the FSR method. Keep the current version unless you see glitches."),
             new Option("Separate HUD for FSR","FSR_FG_UI","On|Off","Keeps text and HUD elements sharp when FSR generates extra frames."),
             new Option("AMD Anti-Lag 2","ANTILAG2","On|Off","Reduce input latency on supported hardware."),
             new Option("NVIDIA Reflex","REFLEX","Default|Off|On|Boost","Reduce latency on supported NVIDIA cards. Boost keeps clocks high.")
-        },
-        new[]{
-            new Option("Frame generator","MFG_MODE","Off|FSR 4|FSR 3 MFG|DLSS MFG|FSR + XeFG|DLSS + XeFG","Choose a profile for the next launch."),
-            new Option("Frames shown per game frame","MFG_RATE","2x|3x|4x|5x|6x",""),
-            new Option("Keep text and maps clear","MFG_HUD","Automatic|On|Off","Leave this on Automatic. Try On if text blurs when you move. Try Off if the map or menus flicker."),
-            new Option("Insert opens this tab in game","MFG_MENU","Insert|Off","Insert opens the Multi-frame page in game. Turn this off if you use Insert for another action. F10 still opens settings.")
         },
         new[]{
             new Option("HUD placement","HUD_PLACEMENT","Default|Centered|Screen edges","Keep the HUD near the center or move it to the edges on wide screens."),
@@ -81,9 +79,9 @@ sealed partial class ZonXForm : Form
         },
         new[]{
             new Option("Stream budget","STREAM_BUDGET","Saved setting|Console default|Hardware suggestion",""),
-            new Option("Direct GPU uploads","FEED_DIRECT","On|Off","Use GPU upload memory when available."),
+            new Option("Direct GPU uploads","FEED_DIRECT","On|Off","Leave off if objects flicker. On writes directly to GPU memory when available.") { Index=1 },
             new Option("Storage workers","DSTORAGE_WORKERS","8|12|4","Choose the number of storage worker threads."),
-            new Option("Graphics queue copies","COPY_ON_GRAPHICS","On|Off","Route small transfers through the graphics queue."),
+            new Option("Graphics queue copies","COPY_ON_GRAPHICS","On|Off","Off uses the copy queue. Try On for transfer stalls and check for flicker.") { Index=1 },
             new Option("CPU sampling","CpuSample","Off|On","Collect diagnostic CPU samples at startup.")
         }
     };
@@ -94,10 +92,11 @@ sealed partial class ZonXForm : Form
     int page,row,phase,percent=-1;
     int hover=-1,choice=-1;
     bool open;
+    int RowStep {get{return Math.Min(51,315/Current.Length);}}
     int PopupY { get {
-        int below=156+row*51+51;
+        int below=156+(row+1)*RowStep;
         int height=Current[row].Values.Length*42;
-        return below+height>579 ? Math.Max(82,below-54-height) : below;
+        return below+height>579 ? Math.Max(82,below-RowStep-3-height) : below;
     }}
     // Keep saved tokens separate from the text shown in rows and search results.
     // Read-only launch previews. Never write these values back as overrides.
@@ -127,13 +126,14 @@ sealed partial class ZonXForm : Form
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }
     string DisplayValue(Option o,int i){
-        if(o.Key=="UPSCALER"&&o.Values[i]=="FSR")return "FSR 4 (auto fallback)";
-        if(o.Key=="MFG_MODE")return new[]{"Off (use Performance)","FSR 4","FSR 3","DLSS (GeForce RTX)","FSR + Intel XeFG","DLSS + Intel XeFG"}[i];
-        if(o.Key=="MFG_MENU")return i==0?"On":"Off";
-        if(o.Key=="MFG_RATE")return o.Values[i].Replace("x","×")+(Fsr4&&i>0?" hybrid":"");
+        if(o.Key=="MFG_MODE")return new[]{"Custom","FSR","DLSS + OptiScaler"}[i];
+        if(o.Key=="MFG_FSR_RATE")return new[]{"2×  ·  AMD","3×  ·  XeFG","4×  ·  XeFG"}[i];
+        if(o.Key=="FSR_VERSION"&&i==2)return "4.x";
+        if(o.Key=="MFG_RATE")return i==0?"1×  ·  Upscaling only":o.Values[i].Replace("x","×");
         if(o.Tokens[i]=="Default"){
             string value;
             if(!inherited.TryGetValue(o.Key,out value))return "Automatic";
+            if(o.Key=="FRAME_GENERATION"&&(value=="5x"||value=="6x")&&Effective(Multi[4])!="MVFG")value="4x";
             string preview=o.Key=="RESOLUTION"?value.Replace("x"," × "):value;
             return "Auto  ·  "+preview;
         }
@@ -150,6 +150,7 @@ sealed partial class ZonXForm : Form
     List<Option> Matches(){
         var words=query.Split(new[]{' '},StringSplitOptions.RemoveEmptyEntries);
         return options.SelectMany(group=>group).Where(o=>{
+            if(!Available(o))return false;
             if(changedOnly && o.Saved==o.Initial)return false;
             string tags=o.Name+" "+o.Key.Replace('_',' ')+" "+o.Help+" "+DisplayValue(o,o.Index);
             return words.All(word=>tags.IndexOf(word,StringComparison.OrdinalIgnoreCase)>=0);
@@ -206,7 +207,7 @@ sealed partial class ZonXForm : Form
         if(x>=735&&x<=907&&y>=605&&y<=651)return 30;
         if(x>=12&&x<195&&y>=603&&y<652)return 31;
         if(x>=12&&x<196&&y>=106&&y<106+pages.Length*NavStep)return 20+(y-106)/NavStep;
-        if(x>=237&&x<=907&&y>=156&&y<156+Current.Length*51)return (y-156)/51;
+        if(x>=237&&x<=907&&y>=156&&y<156+Current.Length*RowStep)return (y-156)/RowStep;
         return -1;
     }
     void Hover(int target){
@@ -232,7 +233,7 @@ sealed partial class ZonXForm : Form
     void SelectOption(int index,bool reset=false){
         var o=Current[row];
         o.Index=index;
-        o.Saved=reset?o.Initial:o==Multi[1]?Array.IndexOf(o.Tokens,o.Value):index;
+        o.Saved=reset?o.Initial:index;
         open=false;
         SavePreferences();
         UpdatePreviews();Hover(row);Invalidate();
@@ -272,27 +273,46 @@ sealed partial class ZonXForm : Form
 
     bool started;
     public int Result;
-    Option[] Current {get{return options[page];}}
-    Option[] Multi {get{return options[MultiPage];}}
+    Option[][] visible;
+    Option[] Current {get{return visible[page];}}
+    Option[] Multi {get{return options[PerformancePage];}}
     bool MultiOn {get{return Multi[0].Index!=0;}}
-    bool XeOutput {get{return Multi[0].Value.EndsWith("XeFG");}}
-    bool Fsr4 {get{return Multi[0].Value=="FSR 4";}}
-    int MultiRate {get{return Multi[1].Value[0]-'0';}}
-    string MultiSummary {get{return DisplayValue(Multi[0],Multi[0].Index)+(Fsr4&&MultiRate>2?" hybrid":"")+"  ·  "+MultiRate+"×";}}
+    bool DlssProfile {get{return Multi[0].Value=="DLSS";}}
+    int MultiRate {get{return DlssProfile?Multi[1].Index+1:Multi[2].Index+2;}}
+    bool NativeFsr {get{return MultiOn&&!DlssProfile&&MultiRate==2;}}
+    string MultiSummary {get{return NativeFsr?"FSR 2×  ·  AMD":MultiRate==1?"DLSS  ·  Upscaling only":Multi[0].Value+"  →  XeFG "+MultiRate+"×";}}
+    bool Available(Option o){
+        switch(o.Key){
+            case "MFG_RATE":return DlssProfile;
+            case "MFG_FSR_RATE":return MultiOn&&!DlssProfile;
+            case "UPSCALER":case "FRAME_GENERATION":case "FRAME_GENERATOR":return !MultiOn;
+            case "FSR_VERSION":return NativeFsr||(!MultiOn&&Effective(Multi[3])=="FSR");
+            case "FSR_FG_UI":return !MultiOn&&Effective(Multi[4])=="FSR";
+            case "FSR_FG_VERSION":return NativeFsr||(!MultiOn&&Effective(Multi[4])=="FSR");
+            case "REFLEX":return !MultiOn||NativeFsr;
+            default:return true;
+        }
+    }
+    string Effective(Option o){
+        string saved;
+        return o.Index==0&&inherited.TryGetValue(o.Key,out saved)?saved:o.Value;
+    }
     void DrawMulti(Graphics g){
-        Box(g,Color.FromArgb(34,33,47),237,369,670,90,9);
-        if(!MultiOn){
-            LabelAt(g,"Standard frame generation",254,379,520,30,17,light,true);
-            LabelAt(g,"Your Display and Performance settings are active.",254,410,620,33,15,muted);
+        if(!MultiOn)return;
+        if(Current.Length>3){
+            LabelAt(g,MultiSummary,517,97,389,45,16,gold,true,true);
             return;
         }
-        LabelAt(g,MultiSummary,254,380,337,29,17,light,true);
-        LabelAt(g,"1 game frame  +  "+(MultiRate-1)+" generated",254,411,315,30,15,muted);
-        int step=288/MultiRate;
+        int dy=(Current.Length-2)*RowStep;
+        Box(g,Color.FromArgb(34,33,47),237,282+dy,670,137,9);
+        LabelAt(g,MultiSummary,257,296+dy,300,40,20,light,true);
+        LabelAt(g,MultiRate==1?"Frame generation off":"1 game frame + "+(MultiRate-1)+" generated",556,297+dy,330,38,15,muted,false,true);
+        int step=636/MultiRate;
         for(int i=0;i<MultiRate;i++){
-            int x=592+i*step;
-            Box(g,i==0?coral:Color.FromArgb(80,65,66),x,392,step-6,43,6);
-            LabelAt(g,i==0?"R":"+"+i,x+3,392,step-21,43,14,i==0?dark:gold,true,true);
+            int x=257+i*step;
+            Box(g,i==0?coral:Color.FromArgb(80,65,66),x,348+dy,step-7,49,6);
+            string label=i==0?"Game frame":"Generated "+i;
+            LabelAt(g,label,x,348+dy,step-7,49,15,i==0?dark:gold,true,center:true);
         }
     }
     Option[] Quick {get{return options[0];}}
@@ -339,7 +359,13 @@ sealed partial class ZonXForm : Form
                 var pair=line.Split('=');
                 Option o;
                 if(pair.Length!=2||!byKey.TryGetValue(pair[0].Trim(),out o))continue;
-                int index=Array.FindIndex(o.Tokens,t=>t.Equals(pair[1].Trim(),StringComparison.OrdinalIgnoreCase));
+                string token=pair[1].Trim();
+                if(o.Key=="MFG_RATE"&&(token=="5x"||token=="6x"||token=="5X"||token=="6X"))token="4x";
+                if(o.Key=="MFG_MODE"){
+                    if(token=="FSR 4"||token=="FSR 3 MFG"||token=="FSR + XeFG"||token=="XeFG")token="FSR";
+                    if(token=="DLSS MFG"||token=="DLSS + XeFG")token="DLSS";
+                }
+                int index=Array.FindIndex(o.Tokens,t=>t.Equals(token,StringComparison.OrdinalIgnoreCase));
                 if(index>=0)o.Index=o.Saved=index;
             }
         }catch(Exception ex){saveError="Cannot read launcher.ini. "+ex.Message;}
@@ -363,22 +389,18 @@ sealed partial class ZonXForm : Form
         return (int)Math.Round(pixels*scale/16,MidpointRounding.AwayFromZero)*16;
     }
     void UpdatePreviews(){
-        // Keep the original preference when a profile limits the available rates.
-        var rate=Multi[1];
-        rate.Values=Fsr4?new[]{"2x","4x","6x"}:XeOutput?rate.Tokens.Take(3).ToArray():rate.Tokens;
-        rate.Index=Fsr4?rate.Saved/2:Math.Min(rate.Saved,rate.Values.Length-1);
-        rate.Help=Fsr4?"2× adds one FSR 4 frame. Hybrid 4× and 6× use a second generator for the other frames. Higher values can make controls feel slower."
-            :"2× adds one frame between real frames. Higher values can make controls feel slower. Your GPU may limit the rate.";
         Multi[0].Help=new[]{
-            "Try FSR 3 at 2× first. Choose FSR 4 on supported Radeon cards or DLSS on GeForce RTX. Off restores Display and Performance settings.",
-            "FSR 4 upscaling and frame generation on compatible GPUs. Choose 2× for FSR 4 alone or 4× / 6× for hybrid generation.",
-            "Automatic FSR upscaling with FSR 3 multi-frame generation. Experimental. Requires a compatible DirectX 12 driver.",
-            "DLSS upscaling and DLSS frame generation. Requires a supported GeForce RTX GPU. Available multipliers vary.",
-            "FSR upscaling with XeFG. Up to 4× on supported hardware. The driver may limit the multiplier.",
-            "DLSS upscaling on GeForce RTX with Intel frame generation. Up to 4× on supported hardware."
+            "Choose the upscaler and frame generator below, or select FSR or DLSS for a preset. Each profile remembers its own settings.",
+            "FSR upscales the image. Choose 2× for AMD frame generation or 3× and 4× for XeFG.",
+            "OptiScaler uses DLSS upscaling on RTX and FSR upscaling on Radeon. Choose 1× for upscaling alone or 2× through 4× for XeFG."
         }[Multi[0].Index];
         var output=options[DisplayPage][0];
-        var render=options[DisplayPage][2];
+        var render=options[DisplayPage][1];
+        var multiplier=Multi[5];
+        multiplier.Values=Effective(Multi[4])=="MVFG"?multiplier.Tokens:multiplier.Tokens.Take(5).ToArray();
+        multiplier.Index=Math.Min(multiplier.Saved,multiplier.Values.Length-1);
+        visible=options.Select(group=>group.Where(Available).ToArray()).ToArray();
+        row=Math.Min(row,Current.Length-1);
         string resolution=output.Value;
         if(output.Index==0)inherited.TryGetValue("RESOLUTION",out resolution);
         var size=(resolution??"").Split('x');
@@ -453,11 +475,11 @@ sealed partial class ZonXForm : Form
         FormClosing+=(s,e)=>{if(child!=null&&!started&&!child.HasExited)e.Cancel=true;};
     }
 
-    void LabelAt(Graphics g,string value,int x,int y,int w,int h,float size,Color color,bool bold=false,bool right=false,bool wrap=false){
+    void LabelAt(Graphics g,string value,int x,int y,int w,int h,float size,Color color,bool bold=false,bool right=false,bool wrap=false,bool center=false){
         using(var font=new Font("Segoe UI",size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel))
         using(var brush=new SolidBrush(color))
         using(var fmt=new StringFormat()){
-            fmt.Alignment=right?StringAlignment.Far:StringAlignment.Near;
+            fmt.Alignment=center?StringAlignment.Center:right?StringAlignment.Far:StringAlignment.Near;
             fmt.LineAlignment=StringAlignment.Center;
             if(!wrap)fmt.FormatFlags=StringFormatFlags.NoWrap;
             fmt.Trimming=StringTrimming.EllipsisCharacter;
@@ -513,45 +535,39 @@ sealed partial class ZonXForm : Form
             if(hover==20+i)Box(g,Color.FromArgb(43,42,55),12,y,184,44,7);
             if(i==page){Box(g,Color.FromArgb(53,34,40),12,y,184,44,7);Box(g,coral,12,y+5,3,34);}
             LabelAt(g,pages[i],30,y,160,44,16,i==page?coral:muted,true);
-            if(i==MultiPage&&MultiOn)Box(g,coral,177,y+19,7,7,3);
         }
         if(hover==32)Box(g,Color.FromArgb(43,42,55),12,490,184,47,7);
         LabelAt(g,"Key bindings",30,490,160,47,16,hover==32?coral:muted,true);
         if(page==0){
             var output=options[DisplayPage][0];
-            string caption=output.Index==0?"Display & upscaling":"Resolution  ·  "+output.Value;
+            string caption=output.Index==0?"Display settings":"Resolution  ·  "+output.Value;
             EditorButton(g,33,caption+"   ›",460,98,238,44,true);
         }
         if(page==0||page==InputPage)EditorButton(g,32,"Edit key bindings   ›",708,98,199,44);
         LabelAt(g,pages[page],237,92,500,58,29,light,true);
-        if(page==MultiPage)DrawMulti(g);
-        if(MultiOn&&(page==PerformancePage||page==DisplayPage))
-            LabelAt(g,"Multi-frame active   ·   "+MultiSummary,512,97,389,45,15,gold,true,true);
+        if(page==PerformancePage)DrawMulti(g);
         for(int i=0;i<Current.Length;i++){
-            var o=Current[i];int y=156+i*51;bool sel=i==row;
-            if(hover==i&&!sel)Box(g,Color.FromArgb(47,45,58),237,y,670,49,7);
+            var o=Current[i];int y=156+i*RowStep,h=RowStep-2,mid=y+h/2,pad=h<40?3:5;bool sel=i==row;
+            if(hover==i&&!sel)Box(g,Color.FromArgb(47,45,58),237,y,670,h,7);
             Color ink=sel?gold:light;
             if(sel){
-                Box(g,Color.FromArgb(61,42,50),237,y,670,49,7);
-                Box(g,coral,237,y+5,4,39,2);
-            } else if(hover!=i)Box(g,Color.FromArgb(29,30,43),237,y,670,49,7);
-            LabelAt(g,o.Name,253,y,302,49,16,sel?light:muted,true);
-            bool changed=o.Saved!=o.Initial;
+                Box(g,Color.FromArgb(61,42,50),237,y,670,h,7);
+                Box(g,coral,237,y+pad,4,h-2*pad,2);
+            } else if(hover!=i)Box(g,Color.FromArgb(29,30,43),237,y,670,h,7);
+            LabelAt(g,o.Name,253,y,302,h,16,sel?light:muted,true);
             var field=sel?Color.FromArgb(86,55,58):Color.FromArgb(44,44,60);
             if(o.IsSwitch){
                 bool on=o.Index==0;
-                if(changed)Box(g,coral,562,y+21,7,7,3);
-                LabelAt(g,o.Value,629,y,197,49,15,ink,true,true);
-                Box(g,on?coral:Color.FromArgb(90,89,109),840,y+12,49,25,12);
-                using(var brush=new SolidBrush(Color.White))g.FillEllipse(brush,on?867:843,y+15,19,19);
+                LabelAt(g,o.Value,629,y,197,h,15,ink,true,true);
+                Box(g,on?coral:Color.FromArgb(90,89,109),840,mid-12,49,25,12);
+                using(var brush=new SolidBrush(Color.White))g.FillEllipse(brush,on?867:843,mid-9,19,19);
                 continue;
             }
-            Box(g,field,551,y+5,350,39,6);
-            if(changed)Box(g,coral,562,y+21,7,7,3);
-            LabelAt(g,DisplayValue(o,o.Index),577,y,280,49,15,ink,true,true);
+            Box(g,field,551,y+pad,350,h-2*pad,6);
+            LabelAt(g,DisplayValue(o,o.Index),577,y,280,h,15,ink,true,true);
             using(var pen=new Pen(sel?coral:muted,1.8f)){
                 int dy=open&&sel?-5:5;
-                g.DrawLines(pen,new[]{new Point(873,y+24-dy/2),new Point(879,y+24+dy/2),new Point(885,y+24-dy/2)});
+                g.DrawLines(pen,new[]{new Point(873,mid-dy/2),new Point(879,mid+dy/2),new Point(885,mid-dy/2)});
             }
         }
         var highlighted=Current[hover>=0&&hover<Current.Length?hover:row];
@@ -562,8 +578,8 @@ sealed partial class ZonXForm : Form
         if(saveError.Length>0)LabelAt(g,saveError,243,531,672,55,15,gold,true,false,true);
         else if(startupError.Length>0)LabelAt(g,startupError,243,531,672,55,15,gold,true,false,true);
         else {
-            if(MultiOn&&(page==PerformancePage||page==DisplayPage||page==MultiPage))
-                LabelAt(g,"Multi-frame takes over upscaling and frame generation at launch.",243,531,494,55,14,gold,true,false,true);
+            if(page==DisplayPage)
+                LabelAt(g,"Choose upscaling and frame generation in Performance.",243,531,494,55,14,gold,true,false,true);
             else if(page==AdvancedPage)LabelAt(g,"Only change advanced settings if you understand what they do.",243,531,494,55,14,gold,true,false,true);
             else if(Skip)LabelAt(g,"Skipping shader preparation can cause stuttering.",243,531,494,55,14,gold,true,false,true);
             else LabelAt(g,"Enter to choose   ·   Tab to change section   ·   Ctrl + Enter to play",243,531,501,55,14,muted);
@@ -573,11 +589,10 @@ sealed partial class ZonXForm : Form
         Box(g,Color.FromArgb(52,49,63),0,592,940,1);
         if(hover==31)Box(g,Color.FromArgb(49,48,61),12,605,168,46,8);
         LabelAt(g,"Reset launcher",22,603,172,48,15,muted,true);
-        int overrides=options.SelectMany(a=>a).Count(o=>o.Initial!=o.Saved);
+        int overrides=options.SelectMany(a=>a).Count(o=>Available(o)&&o.Initial!=o.Saved);
         Box(g,hover==37?Color.FromArgb(65,46,54):Color.FromArgb(39,38,51),12,539,184,49,7);
-        Box(g,coral,23,551,7,7,3);
         LabelAt(g,"›",173,539,22,44,21,coral,true);
-        LabelAt(g,overrides==1?"1 custom setting":overrides+" custom settings",37,538,136,32,14,light);
+        LabelAt(g,overrides==1?"1 custom setting":overrides+" custom settings",23,538,149,32,14,light);
         if(saveError.Length==0)LabelAt(g,"Saved automatically",23,563,150,20,12,muted);
         LabelAt(g,Quick[0].Value+"    /    "+Quick[1].Value+"    /    "+(Skip?"Skip prewarm":"Prewarm on"),205,603,505,48,14,Skip?gold:muted,false,true);
         Box(g,hover==30?gold:coral,735,605,172,46,8);
@@ -686,7 +701,7 @@ sealed partial class ZonXForm : Form
         if(target==33){page=DisplayPage;row=0;Hover(-1);Invalidate();return;}
         if(target==32){OpenBindings();return;}
         if(target==30){Hover(-1);BeginLaunch();return;}
-        if(target==31){foreach(var o in options.SelectMany(set=>set))o.Index=o.Saved=o.Initial;SavePreferences();UpdatePreviews();}
+        if(target==31){foreach(var o in options.SelectMany(set=>set))o.Index=o.Saved=o.Initial;row=Math.Min(row,Current.Length-1);SavePreferences();UpdatePreviews();}
         if(target>=20&&target<20+pages.Length){SelectPage(target-20);return;}
         if(target>=0&&target<Current.Length){
             row=target;
@@ -723,13 +738,13 @@ sealed partial class ZonXForm : Form
         env["ZONX_UI_PROMPTS"]=new[]{"auto","keys","xbox","playstation","auto"}[mode];
         env["ZONX_UI_AMD_GEN"]=new[]{"auto","rdna2","rdna3","rdna4"}[Quick[1].Index];
         env["ZONX_UI_FRAME_RATE"]=Quick[3].Value;
-        env["ZONX_UI_MFG_MENU"]=Multi[3].Index==0?"insert":"off";
+        env["ZONX_UI_MFG_MENU"]="insert";
         if(MultiOn){
-            env["ZONX_UI_MFG_MODE"]=new[]{"","fsr4","fsr","dlss","fsr-xefg","dlss-xefg"}[Multi[0].Index];
+            env["ZONX_UI_MFG_MODE"]=Multi[0].Value.ToLowerInvariant();
             env["ZONX_UI_MFG_RATE"]=MultiRate.ToString();
-            env["ZONX_UI_MFG_HUD"]=new[]{"auto","true","false"}[Multi[2].Index];
+            env["ZONX_UI_UPSCALER"]=Multi[0].Value.ToLowerInvariant();
         }
-        foreach(var o in options.Skip(1).SelectMany(a=>a)){
+        foreach(var o in visible.Skip(1).SelectMany(a=>a)){
             if(o.Index==o.Initial||o.Key=="CpuSample"||o.Key.StartsWith("MFG_"))continue;
             string v=o.Tokens[o.Index].ToLowerInvariant();
             if(o.Tokens[0]!="Default")v=o.Value=="On"?"1":o.Value=="Off"?"0":o.Value;

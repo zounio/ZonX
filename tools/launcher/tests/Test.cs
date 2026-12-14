@@ -98,13 +98,14 @@ class Test {
        Check(!f.Command().Arguments.Contains("-NoPrewarm"),"prewarm on by default");
        Click(f,880,170);Shot(f,"mouse");Click(f,780,350);Click(f,880,220);Click(f,780,320);
        Click(f,880,276);Click(f,780,370);Click(f,880,370);Click(f,780,475);Shot(f,"skip");
-       Click(f,50,450);Click(f,880,170);Click(f,780,310);Shot(f,"budget");
+       Click(f,50,410);Click(f,880,170);Click(f,780,310);Shot(f,"budget");
        Click(f,50,125);Click(f,560,120);Click(f,800,170);Shot(f,"resolutions");Click(f,800,308);
-       Click(f,800,220);Click(f,800,358);
-       Click(f,800,280);Shot(f,"render");Click(f,800,270);
+       Click(f,800,220);Shot(f,"render");Click(f,800,270);
        Shot(f,"display");
-       Click(f,50,270);Click(f,800,170);Click(f,800,300);
-       Click(f,50,360);Click(f,800,220);Click(f,800,440);
+       Click(f,50,270);Keyboard(f,Keys.Down);Keyboard(f,Keys.Right);Keyboard(f,Keys.Right);
+       Keyboard(f,Keys.Down);Keyboard(f,Keys.Down);Keyboard(f,Keys.Right);Keyboard(f,Keys.Right);
+       Shot(f,"multiframe-custom");
+       Click(f,50,313);Click(f,800,220);Click(f,800,440);
     }
     using(var f=new ZonXForm(root,new[]{"-SeriesX"})){
        Check(!f.Command().Arguments.Contains("-SeriesS"),"shortcut overrides saved console");
@@ -115,13 +116,14 @@ class Test {
        var cmd=f.Command();Check(cmd.Arguments.Contains("-NoPrewarm"),"missing skip");
        using(var p=Process.Start(cmd)){if(!p.WaitForExit(15000)||p.ExitCode!=0)throw new Exception("skip failed");}
        string result=File.ReadAllText(Path.Combine(root,"probe.txt"));Console.WriteLine(result);
+       Check(result.Contains("FEED_DIRECT=0 COPY_ON_GRAPHICS=0"),"queued upload defaults");
        Check(result.Contains("CONTROLS=pad PROMPTS=playstation")&&result.Contains("AMD_GEN=rdna2 KILLS_GO_ON= ")&&result.Contains("--stream-budget auto")&&result.Contains("--console series-s"),"environment");
        Check(result.Contains("RESOLUTION=2560x1440 UPSCALER=fsr UPSCALER_SCALE=0.6666666666666666 HUD_SCALE=125% FRAME_GENERATION=2x"),"saved display and HUD");
        Click(f,25,620);
     }
     using(var f=new ZonXForm(root,new string[0])){
        Check(f.Command().EnvironmentVariables["ZONX_UI_RESOLUTION"]==null&&!f.Command().Arguments.Contains("-NoPrewarm"),"reset persisted");
-       Click(f,880,170);Click(f,790,265);Click(f,50,450);Click(f,880,170);Click(f,790,265);
+       Click(f,880,170);Click(f,790,265);Click(f,50,410);Click(f,880,170);Click(f,790,265);
        typeof(ZonXForm).GetMethod("BeginLaunch",flags).Invoke(f,null);
        var sw=Stopwatch.StartNew();bool seen=false;long firstProgress=-1;
        while(!f.IsDisposed&&sw.ElapsedMilliseconds<18000){Check(f.Result==0,"script failed with "+f.Result);
@@ -138,6 +140,17 @@ class Test {
        Check(result.Contains("--stream-budget title")&&result.Contains("CONTROLS=mnk PROMPTS=keys"),"console setting");
     }
     string prefs=Path.Combine(root,"launcher.ini");
+    string beforeUploadTest=File.ReadAllText(prefs);
+    foreach(string key in new[]{"FEED_DIRECT","COPY_ON_GRAPHICS"}){
+       File.WriteAllText(prefs,beforeUploadTest+"\n"+key+"=On\n");
+       using(var f=new ZonXForm(root,new string[0])){
+           var env=f.Command().EnvironmentVariables;
+           Check(env["ZONX_UI_"+key]=="1","independent upload override "+key);
+           string other=key=="FEED_DIRECT"?"COPY_ON_GRAPHICS":"FEED_DIRECT";
+           Check(env["ZONX_UI_"+other]==null,"leave other upload path queued");
+       }
+    }
+    File.WriteAllText(prefs,beforeUploadTest);
     File.AppendAllText(prefs,"RESOLUTION=invalid\nUPSCALER_SCALE=invalid\nUNKNOWN=on\n");
     using(var f=new ZonXForm(root,new string[0])){
        var env=f.Command().EnvironmentVariables;
@@ -178,7 +191,7 @@ class Test {
     File.WriteAllText(Path.Combine(data,"settings.ini"),"resolution = 1920x1080\nframe_generator = fsr\nframe_generation = 2x\nreflex = off\nupscaler_sharpening = 0.3\n");
     using(var f=new ZonXForm(root,new string[0])){
        Click(f,25,620);
-       Click(f,50,410);Shot(f,"tools");
+       Click(f,50,360);Shot(f,"tools");
        Click(f,800,230);
        Check(f.Command().EnvironmentVariables["ZONX_UI_WORLD_MENU"]=="0","one click hides cheats");
        Keyboard(f,Keys.Enter);
@@ -196,43 +209,85 @@ class Test {
     }
     using(var f=new ZonXForm(root,new[]{"-NoPrewarm"})){
         Click(f,25,620);
-        Click(f,50,313);Shot(f,"multiframe-off");
+        Click(f,50,270);Shot(f,"multiframe-off");
         Check(f.Command().EnvironmentVariables["ZONX_UI_MFG_MODE"]==null&&f.Command().EnvironmentVariables["ZONX_UI_MFG_MENU"]=="insert","standard path");
-        Click(f,800,175);Shot(f,"multiframe-choices");Click(f,800,266);Keyboard(f,Keys.Right);
-        var env=f.Command().EnvironmentVariables;
-        Check(env["ZONX_UI_MFG_MODE"]=="fsr"&&env["ZONX_UI_MFG_RATE"]=="2","FSR profile");
-        Click(f,800,222);Click(f,800,360);Shot(f,"multiframe");
-        Check(f.Command().EnvironmentVariables["ZONX_UI_MFG_RATE"]=="4","4x");
-        Keyboard(f,Keys.Right);Keyboard(f,Keys.Right);Keyboard(f,Keys.Up);Keyboard(f,Keys.Right);
-        env=f.Command().EnvironmentVariables;
-        Check(env["ZONX_UI_MFG_MODE"]=="dlss"&&env["ZONX_UI_MFG_RATE"]=="6","DLSS profile");
-        Shot(f,"multiframe-dlss");
+        Click(f,800,175);Shot(f,"multiframe-choices");Click(f,800,266);
+        Check(f.Command().EnvironmentVariables["ZONX_UI_MFG_MODE"]=="fsr"&&f.Command().EnvironmentVariables["ZONX_UI_MFG_RATE"]=="2","FSR default 2x");
+        Shot(f,"multiframe-fsr");
+        Keyboard(f,Keys.Down);Keyboard(f,Keys.Down);
         Keyboard(f,Keys.Right);
-        Check(f.Command().EnvironmentVariables["ZONX_UI_MFG_RATE"]=="4","XeFG limit");
+        Check(f.Command().EnvironmentVariables["ZONX_UI_FSR_VERSION"]=="3.1","FSR upscaler version 3.1");
         Keyboard(f,Keys.Right);
-        Check(f.Command().EnvironmentVariables["ZONX_UI_MFG_MODE"]=="dlss-xefg","DLSS with XeFG");
-        Keyboard(f,Keys.Down);Keyboard(f,Keys.Down);Keyboard(f,Keys.Right);
-        Keyboard(f,Keys.Down);Keyboard(f,Keys.Right);
+        Check(f.Command().EnvironmentVariables["ZONX_UI_FSR_VERSION"]=="4","FSR upscaler version 4.x");
+        Keyboard(f,Keys.Up);
+        foreach(string rate in new[]{"3","4","2","3"}){
+            Keyboard(f,Keys.Right);
+            var settings=f.Command().EnvironmentVariables;
+            Check(settings["ZONX_UI_MFG_MODE"]=="fsr"&&settings["ZONX_UI_MFG_RATE"]==rate,"FSR "+rate);
+            Check(settings["ZONX_UI_FSR_VERSION"]==(rate=="2"?"4":null),"Only native FSR gets the version override");
+            Shot(f,"multiframe-fsr-"+rate);
+        }
+        Keyboard(f,Keys.Up);Keyboard(f,Keys.Right);
+        Check(f.Command().EnvironmentVariables["ZONX_UI_MFG_MODE"]=="dlss","DLSS profile");
+        Keyboard(f,Keys.Down);
+        foreach(string rate in new[]{"2","3","4","1"}){
+            var env=f.Command().EnvironmentVariables;
+            Check(env["ZONX_UI_MFG_RATE"]==rate&&env["ZONX_UI_MFG_HUD"]==null,"DLSS "+rate);
+            Shot(f,"multiframe-dlss-"+rate);
+            Keyboard(f,Keys.Right);
+        }
+        Check(f.Command().EnvironmentVariables["ZONX_UI_MFG_RATE"]=="2","rate wraps through 1x");
+        Keyboard(f,Keys.Up);Keyboard(f,Keys.Right);
+        Check(f.Command().EnvironmentVariables["ZONX_UI_MFG_MODE"]==null,"mode wraps to off");
     }
+    foreach(var old in new[]{"FSR 4","FSR 3 MFG","DLSS MFG","FSR + XeFG","DLSS + XeFG","XeFG"}){
+        File.WriteAllText(prefs,"MFG_MODE="+old+"\nMFG_RATE=6x\nMFG_HUD=Off\n");
+        using(var f=new ZonXForm(root,new string[0])){
+            var env=f.Command().EnvironmentVariables;
+            bool dlss=old.StartsWith("DLSS");
+            Check(env["ZONX_UI_MFG_RATE"]==(dlss?"4":"2")&&env["ZONX_UI_MFG_MODE"]==(dlss?"dlss":"fsr"),"legacy profile");
+            Click(f,50,270);
+            if(!dlss)Keyboard(f,Keys.Right);
+            Check(f.Command().EnvironmentVariables["ZONX_UI_MFG_RATE"]=="4","legacy DLSS capped");
+            Keyboard(f,Keys.Down);Keyboard(f,Keys.Left);
+        }
+        using(var f=new ZonXForm(root,new string[0])){
+            Check(f.Command().EnvironmentVariables["ZONX_UI_MFG_RATE"]=="3","3x restored");
+            Click(f,50,270);Keyboard(f,Keys.Down);Click(f,25,620);Paint(f);
+            Check(f.Command().EnvironmentVariables["ZONX_UI_MFG_MODE"]==null,"reset profile");
+        }
+    }
+    File.WriteAllText(prefs,@"MFG_MODE=FSR
+MFG_FSR_RATE=4x
+MFG_RATE=5x
+UPSCALER=DLSS
+FRAME_GENERATION=3x
+FRAME_GENERATOR=DLSS
+");
     using(var f=new ZonXForm(root,new string[0])){
         var env=f.Command().EnvironmentVariables;
-        Check(env["ZONX_UI_MFG_MENU"]=="off"&&env["ZONX_UI_MFG_HUD"]=="true"&&env["ZONX_UI_MFG_RATE"]=="4","profile restored");
-        Click(f,50,313);Keyboard(f,Keys.Left);Keyboard(f,Keys.Left);
-        Check(f.Command().EnvironmentVariables["ZONX_UI_MFG_RATE"]=="6","restore preferred rate");
-        Keyboard(f,Keys.Left);Keyboard(f,Keys.Left);
-        env=f.Command().EnvironmentVariables;
-        Check(env["ZONX_UI_MFG_MODE"]=="fsr4"&&env["ZONX_UI_MFG_RATE"]=="6","FSR 4 hybrid");
-        Keyboard(f,Keys.Down);Keyboard(f,Keys.Back);
-        Check(f.Command().EnvironmentVariables["ZONX_UI_MFG_RATE"]=="2","FSR 4 direct");
-        Keyboard(f,Keys.Right);Shot(f,"multiframe-fsr4");
-        Check(f.Command().EnvironmentVariables["ZONX_UI_MFG_RATE"]=="4","FSR 4 hybrid 4x");
-    }
-    using(var f=new ZonXForm(root,new string[0])){
-        var env=f.Command().EnvironmentVariables;
-        Check(env["ZONX_UI_MFG_MODE"]=="fsr4"&&env["ZONX_UI_MFG_RATE"]=="4","FSR 4 restored");
+        Check(env["ZONX_UI_MFG_RATE"]=="4"&&env["ZONX_UI_UPSCALER"]=="fsr"&&env["ZONX_UI_FRAME_GENERATOR"]==null&&env["ZONX_UI_FRAME_GENERATION"]==null,"FSR profile isolates custom settings");
+        Click(f,50,270);Keyboard(f,Keys.Right);
+        Check(f.Command().EnvironmentVariables["ZONX_UI_MFG_RATE"]=="4","old 5x capped");
+        Click(f,50,173);Shot(f,"display-profile");Click(f,50,270);Shot(f,"performance-profile");
+        var pages=(string[])typeof(ZonXForm).GetField("pages",flags).GetValue(f);
+        Check(Array.IndexOf(pages,"Performance")==3&&Array.IndexOf(pages,"Multi-frame")==-1,"single Performance page");
+        Click(f,850,280);
+        Check(f.Command().EnvironmentVariables["ZONX_UI_ANTILAG2"]=="0","Anti-Lag on Performance page");
+        Click(f,850,280);
+        Check(f.Command().EnvironmentVariables["ZONX_UI_ANTILAG2"]==null,"restore Anti-Lag");
+        Click(f,50,270);Keyboard(f,Keys.Right);
+        Check(f.Command().EnvironmentVariables["ZONX_UI_FRAME_GENERATION"]=="3x","custom restored");
+        Keyboard(f,Keys.Down);Keyboard(f,Keys.Down);Keyboard(f,Keys.Down);
+        Keyboard(f,Keys.Right);Keyboard(f,Keys.Right);
+        Check(f.Command().EnvironmentVariables["ZONX_UI_FRAME_GENERATION"]==null,"Custom DLSS wraps after 4x");
+        Keyboard(f,Keys.Up);
+        Keyboard(f,Keys.Right);Keyboard(f,Keys.Right);Keyboard(f,Keys.Right);
+        Keyboard(f,Keys.Down);Keyboard(f,Keys.Left);
+        Check(f.Command().EnvironmentVariables["ZONX_UI_FRAME_GENERATION"]=="6x","Custom MVFG remains available");
         Click(f,25,620);
-        Check(f.Command().EnvironmentVariables["ZONX_UI_MFG_MODE"]==null,"reset profile");
     }
+    int uploadCase=0;
     foreach(var row in new[]{
        new[]{"6236","","auto","0",""},
        new[]{"6236","STREAM_BUDGET=Console default","title","1",""},
@@ -242,12 +297,16 @@ class Test {
        var ini=Path.Combine(root,"options.ini");
        string original="stream_budget = "+row[0]+"\n";
        File.WriteAllText(ini,original);
-       File.WriteAllText(Path.Combine(root,"launcher.ini"),"SeriesS=Series X\nRESOLUTION=2560x1600\n"+row[1]);
+       int direct=uploadCase&1, graphics=uploadCase>>1;
+       uploadCase++;
+       File.WriteAllText(Path.Combine(root,"launcher.ini"),"SeriesS=Series X\nRESOLUTION=2560x1600\n"+row[1]
+           +(direct==1?"\nFEED_DIRECT=On":"")+(graphics==1?"\nCOPY_ON_GRAPHICS=On":""));
        using(var f=new ZonXForm(root,new[]{"-SeriesS","-NoPrewarm"}))
        using(var p=Process.Start(f.Command())){
            Check(p.WaitForExit(15000)&&p.ExitCode==0,"profile probe");
            string line=File.ReadAllText(Path.Combine(root,"probe.txt"));
            Check(line.Contains("--console series-s --stream-budget "+row[2]+" --"),line);
+           Check(line.Contains(" FEED_DIRECT="+direct+" COPY_ON_GRAPHICS="+graphics+" "),line);
            Check(line.Contains(" RESOLUTION=2560x1600 ")&&line.EndsWith(" SHARPENING="+row[4]+" STREAM_AUTO="+row[3]),line);
            Check(File.ReadAllText(ini)==original,"keep saved stream budget");
        }

@@ -113,7 +113,7 @@ pub(super) fn paint(panel: &Panel, (width, height_px): (u32, u32), scale: f32) -
                     stat(L, "BASE FPS", &first.text, WHITE, &mut c);
                 }
                 if r.spans.len() == 4 {
-                    stat(145., "OUTPUT FPS", r.spans[1].text.trim_start_matches('(').trim_end_matches(" out)"), MINT, &mut c);
+                    stat(145., "FG OUTPUT FPS", r.spans[1].text.trim_start_matches('(').trim_end_matches(" out)"), MINT, &mut c);
                 }
                 if let Some(ms) = r.spans.last().filter(|v| v.text.ends_with(" ms")) {
                     stat(276., "FRAME TIME", &ms.text, WHITE, &mut c);
@@ -171,8 +171,8 @@ fn graph_uses_equal_corner_margins_and_neutral_frame_time() {
     let span = |text: &str| Span { column: 0, text: text.into(), tone: Tone::Text };
     let row = |a: &str, b: &str| Row { band: Band::Plain, spans: vec![span(a),span(b)] };
     let mut rows = vec![
-        row("ZONX","1.2"),
-        Row { band: Band::Head, spans: vec![span("28"),span("(56 out)"),span("fps"),span("35.6 ms")] },
+        row("ZONX","1.2.1"),
+        Row { band: Band::Head, spans: vec![span("28"),span("(~112 out)"),span("fps"),span("35.6 ms")] },
         Row { band: Band::Bars((0..132).map(|i|
             if i == 78 { (255, Tone::Rgb([255,208,140])) } else { (102 + (i*37%32) as u8, Tone::Rgb([149,207,255])) }
         ).collect(), 54), spans: vec![] },
@@ -194,7 +194,7 @@ fn graph_uses_equal_corner_margins_and_neutral_frame_time() {
         rows.push(Row {band:Band::Meter{parts:vec![((11000-i*900) as u16,color)],mark:None,thick:2},spans:vec![]});
     }
     rows.extend([row("Shared","1.1 / 15.2 GB"),row("RT","On"),row("Upscaler","FSR 4 (4.1.2)"),
-        row("Mode","1.00x"),row("Resolution","1920x1072 > 1920x1080"),row("Frame gen","FSR 4 (4.0.2) 2x"),
+        row("Mode","1.00x"),row("Resolution","1920x1072 > 1920x1080"),row("Frame gen","XeFG 4x"),
         row("Anti-Lag 2","On"),row("Pipelines","7824"),row("Ryzen 5 5600X","9.6 GB    38.6 ms"),
         row("32 GB RAM","65%    21.0 GB"),row("Radeon RX 9070","10.7 GB"),row("Session","0:05:23")]);
     let panel = Panel {columns: 30, rows};

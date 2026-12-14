@@ -1,12 +1,24 @@
 # ZonX 1.2.1 launcher
 
-## Multi-frame
+## Performance
 
-Open **Multi-frame** in the launcher or press **Insert** during play. The sidebar in **F10** opens the same settings. Both menus use the same four entries in `launcher.ini`. After changing them in game, quit and reopen **Launch ZonX.exe**. The in-game restart command reuses the current graphics setup.
+Open **Performance** in the launcher to choose a graphics profile. Press **Insert** or **F10 → Performance** during play. Quit and reopen **Launch ZonX.exe** after changing the profile, multiplier or FSR upscaler version in game.
 
-The feature starts off. **2×** means one original frame and one generated frame. Higher settings can make movement feel less responsive. FSR 4 at 4× and 6× uses hybrid generation. FSR 4 creates the middle frame and DLSS Enabler fills the others. XeFG profiles use Intel frame generation up to 4×. GPU and driver support determine which modes actually run.
+| Profile | Multiplier | How it works |
+| --- | --- | --- |
+| Custom | Depends on the method | Choose your upscaler and frame generation method separately. Select Off for the multiplier to disable generation. |
+| FSR | 2× | AMD upscaling and AMD frame generation with a separate HUD. |
+| FSR | 3× or 4× | FSR input with OptiScaler and XeFG. |
+| DLSS + OptiScaler | 1× | Upscaling only. The DLSS input uses DLSS on compatible RTX cards and FSR on Radeon. |
+| DLSS + OptiScaler | 2× to 4× | The same DLSS input with XeFG generating one to three extra frames. |
 
-The package uses an isolated copy of the runtime under `bin/multiframe`. Only a profile selected in the launcher uses this directory. The standard path and shader preparation use `bin/ZonX.exe`. The launcher writes the profile to the isolated OptiScaler configuration on each launch. The package includes third-party notices and licenses.
+Each profile remembers its own settings. Saved DLSS multipliers of 5× and 6× open at 4×. Custom mode keeps 5× and 6× available for MVFG. Select **Custom** to return to the standard runtime if an OptiScaler profile fails.
+
+**FSR upscaler version** controls image scaling with standard FSR. Auto prefers 3.1 on RDNA 1 and 2 when available. Choose 3.1 or 4.x to request a specific version. Check the version actually used in `logs/play.log`. **FSR generation version** on the launcher’s Performance page controls AMD frame generation separately. The OptiScaler profiles use their own upscaler configuration.
+
+Display controls output size, render resolution and sharpening. Performance shows the latency and AMD generation controls that apply to the current profile. With XeFG on Radeon, Anti-Lag 2 paces the game frames. The launcher checks the bundled XeFG plugin before using it. Higher multipliers can increase latency and artifacts.
+
+OptiScaler profiles use the isolated runtime in `bin/multiframe`. Standard FSR 2× and shader preparation use `bin/ZonX.exe`. The launcher generates an isolated OptiScaler configuration for each launch.
 
 To check a fresh disposable extraction, run `tests/MultiFrame.ps1 -Package <path-to-ZonX>` in a separate PowerShell process. This writes a generated INI and checks the configuration without starting the game.
 
@@ -14,7 +26,7 @@ Open **Launch ZonX.exe** or use `bin\launch.ps1 -Setup`. The two console shortcu
 
 Use **Ctrl+F** or the search field to find a setting across all launch pages. Select a result to go to its row. Click a row or press Enter to open its choices. Use the wheel or arrow keys to browse a list and Esc to cancel. Tab changes sections. **Ctrl+Enter** launches the game from the main settings screen.
 
-A coral dot marks a custom setting. Use **Reset this setting** or Backspace to restore just the selected row. The launcher saves changes immediately in `launcher.ini` beside the executable. **Reset launcher** clears launcher overrides on every page. This leaves options.ini, F10 settings and key bindings intact. Shortcut flags apply to that launch only. Direct PowerShell launches bypass launcher.ini.
+Use **Reset this setting** or Backspace to restore just the selected row. The launcher saves changes immediately in `launcher.ini` beside the executable. **Reset launcher** clears launcher overrides on every page. This leaves options.ini, F10 settings and key bindings intact. Shortcut flags apply to that launch only. Direct PowerShell launches bypass launcher.ini.
 
 **Display** offers 12 output sizes including 2560×1600. Automatic sharpening follows the saved F10 value. Selecting a specific value overrides it at launch. Render size estimates use the selected or saved output. Native displays 100%. For example, 2560×1440 with Quality renders at about 1712×960. Off uses the game's own upscaling.
 
@@ -31,6 +43,8 @@ All input methods allow keyboard and mouse navigation in F10. Your gameplay cont
 | Xbox controller | Gamepad | Xbox |
 | PlayStation controller | Gamepad | PlayStation |
 | Gamepad (auto icons) | Gamepad | Automatic |
+
+**Advanced → Direct GPU uploads** and **Graphics queue copies** start off. This uses queued uploads to reduce the risk of trees, buildings and shadows flickering. For a comparison with the previous 1.2.1 build, turn both on. If flicker returns, try one switch at a time. Backspace restores each switch to Off.
 
 ## Key bindings
 

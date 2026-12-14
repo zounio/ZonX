@@ -1,17 +1,24 @@
 # ZonX 1.2.1 settings guide
 
-## Multi-frame
+## Graphics profiles
 
-Open **F10 → Multi-frame** or press **Insert**. The launcher has the same controls. After changing them in game, quit and open **Launch ZonX.exe** again to apply them. Leave the feature **Off** to use your usual graphics and performance settings.
+Press **F9** to cycle between the compact HUD, the detailed view and Off. **FG** shows total FPS including generated frames. A tilde marks an estimate from the base rate and the selected multiplier. For example, `28 FPS  FG ~112` means 28 rendered frames per second with 4× selected. The actual output can be lower when generation pauses or skips frames.
 
-| Setting | How to choose |
-| --- | --- |
-| Frame generator | Start with FSR 3 at 2×. Try FSR 4 on supported Radeon cards or DLSS on compatible GeForce RTX cards. XeFG uses Intel frame generation with either upscaler. |
-| Frames shown per game frame | 2× adds one frame between real frames. Higher values can make controls feel slower. FSR 4 at 4× or 6× uses a second generator for some frames. |
-| Keep text and maps clear | Leave this on Auto. Try On if text blurs, or Off if the map flickers. |
-| Insert opens this tab | Turn this off if another action uses Insert. F10 still works. |
+Open **Performance** in the launcher to choose a graphics profile. Press **Insert** or **F10 → Performance** during play. Quit and reopen **Launch ZonX.exe** after changing the profile, multiplier or FSR upscaler version in game.
 
-This feature is experimental. If the game fails to open, choose **Multi-frame → Off** in the launcher. Your saved standard settings stay in place.
+| Profile | Multiplier | How it works |
+| --- | --- | --- |
+| Custom | Depends on the method | Choose your upscaler and frame generation method separately. Select Off for the multiplier to disable generation. |
+| FSR | 2× | AMD upscaling and AMD frame generation with a separate HUD. |
+| FSR | 3× or 4× | FSR input with OptiScaler and XeFG. |
+| DLSS + OptiScaler | 1× | Upscaling only. The DLSS input uses DLSS on compatible RTX cards and FSR on Radeon. |
+| DLSS + OptiScaler | 2× to 4× | The same DLSS input with XeFG generating one to three extra frames. |
+
+Each profile remembers its own settings. Saved DLSS multipliers of 5× and 6× open at 4×. Custom mode keeps 5× and 6× available for MVFG. Select **Custom** to return to the standard runtime if an OptiScaler profile fails.
+
+**FSR upscaler version** controls image scaling with standard FSR. Auto prefers 3.1 on RDNA 1 and 2 when available. Choose 3.1 or 4.x to request a specific version. Check the version actually used in `logs/play.log`. **FSR generation version** on the launcher’s Performance page controls AMD frame generation separately. The OptiScaler profiles use their own upscaler configuration.
+
+Display controls output size, render resolution and sharpening. Performance shows the latency and AMD generation controls that apply to the current profile. With XeFG on Radeon, Anti-Lag 2 paces the game frames. The launcher checks the bundled XeFG plugin before using it. Higher multipliers can increase latency and artifacts.
 
 Mouse and keyboard work in F10 with every gameplay input setting. Click a page or setting, scroll with the wheel, and right-click to go back one level. Press **Ctrl+F** to search. Press **F10** again to return to the game with your selected controls.
 
@@ -19,9 +26,19 @@ Open **F10** and select a page. Use **Q / E**, **Page Up / Page Down**, controll
 
 **Reset page** resets all sections on the current page after confirmation. Cheats last for this session. Saved settings marked for relaunch need a restart.
 
+### Custom profile
+
+| Setting | What you may notice |
+| --- | --- |
+| Upscaler | Chooses how a smaller rendered image is rebuilt at output resolution. Try DLSS, FSR or DittoSR for different balances of clarity and speed. Off uses the game's own scaling. |
+| Frame generation | Adds frames between rendered ones. At 2x, one extra frame can make motion smoother without doubling input updates. Higher modes may show artifacts. FSR and DittoSR add one frame. |
+| Frame generator | Chooses the method for adding frames. Compare smoothness and artifacts around moving objects. MVFG supports up to 6x. XeSS needs a restart. DittoSR needs frame_gen enabled. |
+| Frame generation pacing | Chooses how DLSS frames reach the display. Compare ZonX and Streamline if motion looks uneven despite high FPS. Streamline requires its libraries and a restart. |
+| MFG Unlocker | Enables additional DLSS frame generation modes on compatible hardware. Higher multipliers may improve motion but can add artifacts. Support depends on the GPU and installed libraries. |
+
 ## Find a page
 
-[Display](#display) · [Graphics](#graphics) · [Performance](#performance) · [Controls](#controls) · [HUD and stats](#hud-and-stats) · [Cheats](#cheats) · [System](#system) · [Quality](#quality) · [Shadows](#shadows) · [Textures](#textures) · [Water & fog](#water--fog)
+[Graphics profiles](#graphics-profiles) · [Display](#display) · [Graphics](#graphics) · [Performance](#performance) · [Controls](#controls) · [HUD and stats](#hud-and-stats) · [Cheats](#cheats) · [System](#system) · [Quality](#quality) · [Shadows](#shadows) · [Textures](#textures) · [Water & fog](#water--fog)
 
 ## Display
 
@@ -82,7 +99,6 @@ Open **F10** and select a page. Use **Q / E**, **Page Up / Page Down**, controll
 
 | Setting | What you may notice |
 | --- | --- |
-| Upscaler | Chooses how a smaller rendered image is rebuilt at output resolution. Try DLSS, FSR or DittoSR for different balances of clarity and speed. Off uses the game's own scaling. |
 | Render scale (title's) | Sets the game's internal resolution. At 1/2, each side is halved, so only a quarter as many pixels are drawn. A lower fraction can be faster but softer. External upscalers use their own mode. |
 | Upscaler mode | Sets how much detail the upscaler starts with. Native draws the full image. Quality draws about two thirds of each side and Performance about half. Lower modes can look softer in motion. |
 | Upscaler sharpening | Emphasizes edges after upscaling. Raise it for clearer detail or lower it if outlines glow or shimmer. Works with FSR and DLSS. DittoSR uses its own settings. |
@@ -97,21 +113,14 @@ Open **F10** and select a page. Use **Q / E**, **Page Up / Page Down**, controll
 
 ## Performance
 
-### Frame generation
-
-| Setting | What you may notice |
-| --- | --- |
-| Frame generation | Adds frames between rendered ones. At 2x, one extra frame can make motion smoother without doubling input updates. Higher modes may show artifacts. FSR and DittoSR add one frame. |
-| Frame generator | Chooses the method for adding frames. Compare smoothness and artifacts around moving objects. MVFG supports up to 6x. XeSS needs a restart. DittoSR needs frame_gen enabled. |
-| Frame generation pacing | Chooses how DLSS frames reach the display. Compare ZonX and Streamline if motion looks uneven despite high FPS. Streamline requires its libraries and a restart. |
-| MFG Unlocker | Enables additional DLSS frame generation modes on compatible hardware. Higher multipliers may improve motion but can add artifacts. Support depends on the GPU and installed libraries. |
+Use the [graphics profiles](#graphics-profiles) at the top of this page for upscaling, frame generation and latency.
 
 ### Latency
 
 | Setting | What you may notice |
 | --- | --- |
 | NVIDIA Reflex | Reduces how long input waits in the render queue on NVIDIA GPUs. Boost keeps GPU clocks high, which can improve response at the cost of extra power and heat. |
-| AMD Anti-Lag 2 | Times game updates closer to rendering on supported AMD GPUs. This can make controls feel more immediate when the GPU is busy. It turns off while frame generation is active. |
+| AMD Anti-Lag 2 | Times game updates closer to rendering on supported AMD GPUs. This can make controls feel more immediate when the GPU is busy. With XeFG, the driver paces the base frames. |
 
 ### Memory budgets
 
