@@ -1862,38 +1862,55 @@ static CARDS_OWN: std::sync::RwLock<Vec<(usize, usize)>> = std::sync::RwLock::ne
 /// their number. A write takes those its range meets in ascending order
 /// ([`stripes`]), so two writes over the same bytes never interleave and
 /// the later one's bytes, taken later, are the ones left.
-static STRIPES: [Mutex<()>; STRIPE_COUNT] = [const { Mutex::new(()) }; STRIPE_COUNT];
-const STRIPE_COUNT: usize = 256;
-const STRIPE_SHIFT: u32 = 16;
+///
+/// 4,096 stripes of 16 KiB, each on its own cache line (was 256 of 64 KiB):
+/// the title's jobs write back neighbouring frame-heap ranges at once, and
+/// with 64 KiB stripes repeating every 16 MiB over a heap of about 174 MB
+/// they met on shared and aliased stripes; the 14 December CPU sample had
+/// the game's threads spinning in these locks more than copying (DEVLOG).
+/// Now they repeat every 64 MiB, and neighbours meet only within 16 KiB.
+static STRIPES: [Stripe; STRIPE_COUNT] = [const { Stripe(Mutex::new(())) }; STRIPE_COUNT];
+const STRIPE_COUNT: usize = 4096;
+const STRIPE_SHIFT: u32 = 14;
+
+/// One stripe's lock, alone on its cache line.
+#[repr(align(64))]
+struct Stripe(Mutex<()>);
+
+thread_local! {
+    /// A writer's held stripes, its allocation kept between writes
+    /// ([`direct_write`]).
+    static HELD: std::cell::Cell<Vec<std::sync::MutexGuard<'static, ()>>> = const { std::cell::Cell::new(Vec::new()) };
+}
 #[cfg(test)]
 const STRIPE_BYTES: usize = 1 << STRIPE_SHIFT;
 
-/// The stripes heap offsets `[a, b)` meet (`a < b`), as a set of
-/// [`STRIPE_COUNT`] bits.
-fn stripes(a: usize, b: usize) -> [u64; STRIPE_COUNT / 64] {
+/// The stripes heap offsets `[a, b)` meet (`a < b`): at most two runs of
+/// stripe numbers, the low one first (a range that wraps past the last
+/// stripe meets the first ones too), together ascending and without
+/// repeats; every stripe for a range as long as all of them.
+#[derive(Clone, Copy, Debug)]
+struct StripeSet {
+    low: (usize, usize),
+    high: (usize, usize),
+}
+
+fn stripes(a: usize, b: usize) -> StripeSet {
     let (first, last) = (a >> STRIPE_SHIFT, (b - 1) >> STRIPE_SHIFT);
     if last - first + 1 >= STRIPE_COUNT {
-        return [!0; STRIPE_COUNT / 64];
+        return StripeSet { low: (0, STRIPE_COUNT), high: (0, 0) };
     }
-    let mut set = [0u64; STRIPE_COUNT / 64];
-    for g in first..=last {
-        let i = g % STRIPE_COUNT;
-        set[i / 64] |= 1 << (i % 64);
+    let (f, l) = (first % STRIPE_COUNT, last % STRIPE_COUNT);
+    if f <= l {
+        StripeSet { low: (f, l + 1), high: (0, 0) }
+    } else {
+        StripeSet { low: (0, l + 1), high: (f, STRIPE_COUNT) }
     }
-    set
 }
 
 /// The stripes of a set, in ascending order.
-fn stripe_order(set: [u64; STRIPE_COUNT / 64]) -> impl Iterator<Item = usize> {
-    set.into_iter().enumerate().flat_map(|(w, mut bits)| {
-        std::iter::from_fn(move || {
-            (bits != 0).then(|| {
-                let i = bits.trailing_zeros() as usize;
-                bits &= bits - 1;
-                w * 64 + i
-            })
-        })
-    })
+fn stripe_order(set: StripeSet) -> impl Iterator<Item = usize> {
+    (set.low.0..set.low.1).chain(set.high.0..set.high.1)
 }
 
 /// Stores to write-combined memory out of the core's buffers before what
@@ -1916,14 +1933,16 @@ fn store_fence() {
 /// `write` (given the address of `a` in the mapping), whole and forward,
 /// under the range's stripes, and fenced before they are let go.
 fn direct_write(base: usize, a: usize, b: usize, write: impl FnOnce(*mut u8)) {
-    let set = stripes(a, b);
-    let mut guards = Vec::with_capacity(set.iter().map(|w| w.count_ones() as usize).sum());
-    for i in stripe_order(set) {
-        guards.push(STRIPES[i].lock().unwrap_or_else(|e| e.into_inner()));
+    // Taken out of the thread's slot: a panic in `write` drops the guards
+    // (their locks go) with the vector.
+    let mut held = HELD.take();
+    for i in stripe_order(stripes(a, b)) {
+        held.push(STRIPES[i].0.lock().unwrap_or_else(|e| e.into_inner()));
     }
     write((base + a) as *mut u8);
     store_fence();
-    drop(guards);
+    held.clear();
+    HELD.set(held);
 }
 
 /// The first fill with the direct feed: the heap's whole range `[start,
