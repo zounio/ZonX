@@ -50,7 +50,7 @@ class Test {
        Click(f,760,120);Click(f,295,624);Click(f,790,623);
        Check(File.ReadAllText(fixture).Contains("foot.0x20=0:A")&&!File.ReadAllText(fixture).Contains("foot.0x20=0:NONE"),"restore preset");
        File.WriteAllText(fixture,"# Test custom bindings\n");
-       Check(f.FormBorderStyle==FormBorderStyle.None&&f.Text=="ZonX 1.2","custom header");
+       Check(f.FormBorderStyle==FormBorderStyle.None&&f.Text=="ZonX 1.2.3","custom header");
        Click(f,760,120);
        CheckPad(f,new[]{578,255,606,227,550,227,578,199,285,182,655,182,285,151,655,151,
           362,226,525,290,439,226,501,226,415,275,415,315,395,295,435,295,

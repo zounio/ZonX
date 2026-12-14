@@ -177,6 +177,9 @@ $env:LARP_HITCH_MS = '40'             # every frame of 40 ms+ logged with what t
 # On by themselves; '0' turns each off (try these first if you get more stutter than v1.2.4-amd-full-4):
 # $env:LARP_SHADOW_WAIT = '0'         # shadow draws wait for their pipeline instead of being skipped (fixes far-shadow flicker on AMD)
 # $env:LARP_TILES_AFTER_COPIES = '0'  # texture tile mappings wait for the copies before them (fixes a tile/copy race)
+# Streaming-arena stutter fix (1.2.3; remove this line for the 1.2 behaviour):
+$env:LARP_ARENA_KEEP_MB = '1024'      # given-back pager blocks stay committed up to 1 GB (off when unset)
+# $env:LARP_PAGER_LINE = '1'          # diagnostic: pager commits/decommits, kept and reused MB every frame line
 # $env:LARP_HITCH_STACKS_MS = '150'   # diagnostic: every thread's stack for a frame still running past 150 ms (large log)
 # $env:LARP_WEATHER_VERIFIED = '1'    # upstream 1.3.1's weather fix (also F10 > World > Weather fix); not together with LARP_WEATHER_FIX
 # --- v1.3.0 RC 2 (EXPERIMENTAL): ports from GimzzyLarp, jaxe, harp, larp-winner and victory-bogdy. Each line can be
@@ -314,7 +317,7 @@ $args_ += '--'
 if (-not $Intro) { $args_ += '-skipToIIS' }
 Write-Host ''
 Write-Host '  ==============================================' -ForegroundColor Magenta
-Write-Host '     ZonX 1.2' -ForegroundColor Cyan
+Write-Host '     ZonX 1.2.3' -ForegroundColor Cyan
 Write-Host '  ==============================================' -ForegroundColor Magenta
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, stream budget $($opt['stream_budget'])"
