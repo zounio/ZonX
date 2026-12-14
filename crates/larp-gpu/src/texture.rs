@@ -605,7 +605,11 @@ fn readable(at: usize, len: usize, all: bool) -> (usize, usize) {
             // SAFETY: plain data the query filled in.
             let valid = asked && unsafe { entry.VirtualAttributes.Flags } & 1 != 0;
             let mut byte = [0u8];
-            if valid || crate::host::read_into(((page + i) * KERNEL_PAGE) as *const u8, &mut byte) {
+            // Arena memory no hand-out holds is not there, even where its
+            // pages stayed committed (`crate::pager` `unmapped`).
+            if !crate::pager::unmapped((page + i) * KERNEL_PAGE)
+                && (valid || crate::host::read_into(((page + i) * KERNEL_PAGE) as *const u8, &mut byte))
+            {
                 there += 1;
             } else if all {
                 return (there, of);
@@ -670,7 +674,7 @@ pub(crate) fn mapped_bytes(at: *const u8, len: usize) -> u64 {
             // SAFETY: plain data the query filled in.
             let valid = asked && unsafe { entry.VirtualAttributes.Flags } & 1 != 0;
             let mut byte = [0u8];
-            if valid || crate::host::read_into(probe, &mut byte) {
+            if !crate::pager::unmapped(lo) && (valid || crate::host::read_into(probe, &mut byte)) {
                 there += (hi - lo) as u64;
             }
         }

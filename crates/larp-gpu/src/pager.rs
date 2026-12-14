@@ -756,7 +756,12 @@ pub fn open(base: usize, len: usize) {
     RESERVED.store(len, Relaxed);
     ARENA[0].store(base, Relaxed);
     ARENA[1].store(pages as usize * PAGE, Relaxed);
-    *state() = Some(State::new(base, pages));
+    let mut st = State::new(base, pages);
+    if st.keep_pages > 0 {
+        let words = (pages as usize).div_ceil(64);
+        st.mapped = Some(MAPPED.get_or_init(|| (0..words).map(|_| AtomicU64::new(0)).collect()));
+    }
+    *state() = Some(st);
     lower_budget();
     tracing::debug!(
         base = format_args!("{base:#x}"),
@@ -1218,6 +1223,10 @@ struct State {
     /// Pages committed for what is handed out or rests (each hand-out's
     /// first pages, as many as it commits).
     in_use: u32,
+    /// The pages a hand-out holds now, a bit each, for the readers of
+    /// [`unmapped`]: set while given-back pages may stay committed
+    /// ([`open`]), none otherwise.
+    mapped: Option<&'static [AtomicU64]>,
     /// `LARP_ARENA_KEEP_MB` in pages: how many committed pages nothing is
     /// handed out in may stay committed ([`State::release`]); 0: none, every
     /// given-back block is decommitted as before.
@@ -1256,6 +1265,39 @@ fn keep_pages() -> u32 {
         }
         pages as u32
     })
+}
+
+/// Pages of the arena a hand-out holds now, a bit each, while given-back
+/// pages may stay committed (`LARP_ARENA_KEEP_MB`): what the title has
+/// mapped, which a page being committed no longer says ([`unmapped`]).
+static MAPPED: OnceLock<Box<[AtomicU64]>> = OnceLock::new();
+
+fn mark(bits: &[AtomicU64], from: u32, to: u32, on: bool) {
+    for page in from..to {
+        let Some(word) = bits.get(page as usize / 64) else { return };
+        let bit = 1u64 << (page % 64);
+        if on {
+            word.fetch_or(bit, std::sync::atomic::Ordering::Release);
+        } else {
+            word.fetch_and(!bit, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
+fn holds(bits: &[AtomicU64], page: usize) -> bool {
+    bits.get(page / 64).is_some_and(|w| w.load(std::sync::atomic::Ordering::Acquire) >> (page % 64) & 1 != 0)
+}
+
+/// Whether `at` is arena memory no hand-out holds while given-back pages
+/// stay committed (`LARP_ARENA_KEEP_MB`): it may be committed and resident,
+/// with a last owner's bytes, but the title has not mapped it, so for the
+/// layer's "has it arrived" questions (`crate::texture` `readable`,
+/// `mapped_bytes`) it is not there, as a decommitted page was. False when
+/// nothing is kept or outside the arena.
+pub(crate) fn unmapped(at: usize) -> bool {
+    let Some(bits) = MAPPED.get() else { return false };
+    let Some(off) = at.checked_sub(ARENA[0].load(Relaxed)) else { return false };
+    off < ARENA[1].load(Relaxed) && !holds(bits, off / PAGE)
 }
 
 /// Committed arena pages nothing is handed out in, now (for the pager line).
@@ -1305,6 +1347,7 @@ impl State {
             resident_pages: 0,
             in_use: 0,
             keep_pages,
+            mapped: None,
         }
     }
 
@@ -1413,6 +1456,9 @@ impl State {
     fn release(&mut self, page: u32, order: usize, committed: u32) {
         self.in_use = self.in_use.saturating_sub(committed);
         let end = (page + (1u32 << order)).min(self.pages);
+        if let Some(bits) = self.mapped {
+            mark(bits, page, end, false);
+        }
         if self.keep_pages > 0 && self.kept() <= self.keep_pages {
             add(KEPT_BYTES, u64::from(committed) * PAGE as u64);
         } else {
@@ -1458,6 +1504,9 @@ impl State {
         }
         add(REUSED_BYTES, u64::from(reused) * PAGE as u64);
         self.in_use += pages;
+        if let Some(bits) = self.mapped {
+            mark(bits, page, end, true);
+        }
         KEPT_NOW.store(u64::from(self.kept()) * PAGE as u64, Relaxed);
         true
     }
@@ -2283,6 +2332,23 @@ mod tests {
         s.give(s.page_of(big).unwrap(), 2, 4);
         assert_eq!(s.kept(), 0, "four pages are past the cap: the block goes back whole");
         assert!((0..4).all(|i| !committed_at(big + i * PAGE)));
+
+        // What the title holds is told apart from what stays committed: a
+        // kept page is committed but not mapped (`unmapped`'s readers).
+        let bits: &'static [AtomicU64] = Box::leak((0..1).map(|_| AtomicU64::new(0)).collect());
+        let mut s = State::with_keep(base, 8, 2);
+        s.mapped = Some(bits);
+        let at = s.block(2 * PAGE as u64, Kind::Gpu).unwrap();
+        let p = s.page_of(at).unwrap() as usize;
+        assert!(holds(bits, p) && holds(bits, p + 1) && !holds(bits, p + 2));
+        s.give(p as u32, 1, 2);
+        assert!(committed_at(at), "kept committed");
+        assert!(!holds(bits, p) && !holds(bits, p + 1), "but no longer mapped");
+        let again = s.block(PAGE as u64, Kind::Gpu).unwrap();
+        assert_eq!(again, at);
+        assert!(holds(bits, p) && !holds(bits, p + 1), "the reuse maps only what it hands out");
+        s.give(p as u32, 0, 1);
+        assert!(!holds(bits, p));
 
         // SAFETY: the test's reservation; nothing in it is handed out now.
         unsafe { VirtualFree(base as *mut _, 0, MEM_RELEASE) };
