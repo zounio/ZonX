@@ -23,7 +23,11 @@
 //! (one a storage read still writes: when it leaves its rest). So what the
 //! process has committed of the arena is what is handed out, and a title
 //! or layer access to memory given back faults as it would on the console
-//! once the unmap ran, where it read whatever the next owner wrote. The
+//! once the unmap ran, where it read whatever the next owner wrote. With
+//! `LARP_ARENA_KEEP_MB` set, given-back pages stay committed up to that
+//! many MB ([`keep_pages`]): an access to them then reads the last owner's
+//! bytes instead of faulting, and the next hand-out of them commits nothing
+//! (the 14 December drives' 160 MB/s of commits and decommits). The
 //! layer's own reads of title memory at an address it holds from before a
 //! release go through the kernel and fail there (`crate::safecopy`). Two
 //! of its accesses come after the recording. The rectangle expansion
@@ -1206,7 +1210,56 @@ struct State {
     /// What is handed out, by the allocator's own count: blocks of chunks
     /// (their chunks' bytes rounded to 64 KiB), small pages (64 KiB each).
     counted: u64,
+    /// Which arena pages are committed now, a bit each ([`State::commit`],
+    /// [`State::release`]).
+    resident: Vec<u64>,
+    /// Pages committed now (the bits set in `resident`).
+    resident_pages: u32,
+    /// Pages committed for what is handed out or rests (each hand-out's
+    /// first pages, as many as it commits).
+    in_use: u32,
+    /// `LARP_ARENA_KEEP_MB` in pages: how many committed pages nothing is
+    /// handed out in may stay committed ([`State::release`]); 0: none, every
+    /// given-back block is decommitted as before.
+    keep_pages: u32,
 }
+
+/// `LARP_ARENA_KEEP_MB=<MB>` (default 0: off): given-back arena blocks keep
+/// their pages committed while the committed pages nothing is handed out in
+/// stay within this, so the next hand-out of them neither commits nor takes
+/// a demand-zero fault per 4 KiB at its first write.
+///
+/// Why: on the console the pager maps and unmaps pool pages (PTE writes;
+/// a page keeps its bytes). Here unmap is a decommit and map a commit, so a
+/// reused block came back as fresh zero pages. On the 14 December drives
+/// that was about 160 MB/s each way with the arena's committed size flat,
+/// and DirectStorage's copies faulted those pages in one by one (DEVLOG).
+///
+/// What changes with it: a kept block's pages keep the last owner's bytes
+/// until the next owner writes them, as the console's pool pages do; a read
+/// of given-back memory finds those bytes instead of failing
+/// (`crate::safecopy`); the write watch may report a kept page written by
+/// its last owner once more to the next copy that asks (one refresh more,
+/// never a write missed). Commit charge and working set stay up by the
+/// kept pages.
+fn keep_pages() -> u32 {
+    static KEEP: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *KEEP.get_or_init(|| {
+        let mb = std::env::var("LARP_ARENA_KEEP_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+        let pages = (mb.min(64 << 10) << 20) / PAGE as u64;
+        if pages > 0 {
+            tracing::info!(
+                mb,
+                "streamed memory: given-back arena blocks stay committed while what is kept stays within this \
+                 (LARP_ARENA_KEEP_MB)"
+            );
+        }
+        pages as u32
+    })
+}
+
+/// Committed arena pages nothing is handed out in, now (for the pager line).
+static KEPT_NOW: AtomicU64 = AtomicU64::new(0);
 
 /// Settles resting blocks in place, keeping the vector's allocation for later waits.
 fn settle_resting(
@@ -1235,6 +1288,10 @@ fn state() -> std::sync::MutexGuard<'static, Option<State>> {
 
 impl State {
     fn new(base: usize, pages: u32) -> State {
+        Self::with_keep(base, pages, keep_pages())
+    }
+
+    fn with_keep(base: usize, pages: u32, keep_pages: u32) -> State {
         State {
             base,
             pages,
@@ -1244,7 +1301,52 @@ impl State {
             runs: std::array::from_fn(|_| std::array::from_fn(|_| BTreeSet::new())),
             resting: Vec::new(),
             counted: 0,
+            resident: vec![0; (pages as usize).div_ceil(64)],
+            resident_pages: 0,
+            in_use: 0,
+            keep_pages,
         }
+    }
+
+    fn is_resident(&self, page: u32) -> bool {
+        self.resident[page as usize / 64] >> (page % 64) & 1 != 0
+    }
+
+    fn set_resident(&mut self, from: u32, to: u32, on: bool) {
+        for page in from..to {
+            let (word, bit) = (page as usize / 64, 1u64 << (page % 64));
+            if (self.resident[word] & bit != 0) != on {
+                self.resident[word] ^= bit;
+                if on {
+                    self.resident_pages += 1;
+                } else {
+                    self.resident_pages -= 1;
+                }
+            }
+        }
+    }
+
+    /// Committed pages nothing is handed out in.
+    fn kept(&self) -> u32 {
+        self.resident_pages.saturating_sub(self.in_use)
+    }
+
+    /// The runs of pages in `[from, to)` whose residency is `resident`.
+    fn runs_of(&self, from: u32, to: u32, resident: bool) -> Vec<(u32, u32)> {
+        let mut runs = Vec::new();
+        let mut page = from;
+        while page < to {
+            if self.is_resident(page) != resident {
+                page += 1;
+                continue;
+            }
+            let start = page;
+            while page < to && self.is_resident(page) == resident {
+                page += 1;
+            }
+            runs.push((start, page));
+        }
+        runs
     }
 
     fn address(&self, page: u32) -> usize {
@@ -1282,7 +1384,7 @@ impl State {
             self.resting.push((page, order, committed));
             add(RESTED, 1);
         } else {
-            self.decommit(page, committed);
+            self.release(page, order, committed);
             self.buddy.give(page, order);
         }
     }
@@ -1290,51 +1392,81 @@ impl State {
     /// The resting blocks whose reads are done go back to the free ones.
     fn settle(&mut self) {
         let base = self.base;
-        let (resting, buddy) = (&mut self.resting, &mut self.buddy);
+        let mut done = Vec::new();
         settle_resting(
-            resting,
+            &mut self.resting,
             |page, order| Self::written_at(base, page, order),
-            |page, order, committed| {
-                Self::decommit_at(base, page, committed);
-                buddy.give(page, order);
-            },
+            |page, order, committed| done.push((page, order, committed)),
         );
+        for (page, order, committed) in done {
+            self.release(page, order, committed);
+            self.buddy.give(page, order);
+        }
     }
 
-    /// Commits `pages` pages from `page`, which a hand-out takes from the
-    /// free ones (none of them committed); false if the host refused.
-    fn commit(&self, page: u32, pages: u32) -> bool {
+    /// The pages of the block of 2^`order` pages at `page`, whose first
+    /// `committed` the hand-out committed, are no one's now: they stay
+    /// committed while what is kept stays within [`State::keep_pages`]
+    /// (`LARP_ARENA_KEEP_MB`), else every committed page of the block goes
+    /// back to the system. With nothing kept (the default) that is the
+    /// block's first `committed` pages, one decommit, as before.
+    fn release(&mut self, page: u32, order: usize, committed: u32) {
+        self.in_use = self.in_use.saturating_sub(committed);
+        let end = (page + (1u32 << order)).min(self.pages);
+        if self.keep_pages > 0 && self.kept() <= self.keep_pages {
+            add(KEPT_BYTES, u64::from(committed) * PAGE as u64);
+        } else {
+            for (from, to) in self.runs_of(page, end, true) {
+                if Self::decommit_at(self.base, from, to - from) {
+                    self.set_resident(from, to, false);
+                }
+            }
+        }
+        KEPT_NOW.store(u64::from(self.kept()) * PAGE as u64, Relaxed);
+    }
+
+    /// Makes `pages` pages from `page`, which a hand-out takes from the free
+    /// ones, committed: the runs of them that are not (all of them unless
+    /// given-back pages were kept, `LARP_ARENA_KEEP_MB`) are committed;
+    /// kept ones are used as they are. False if the host refused (the runs
+    /// committed before the refusal stay committed, kept).
+    fn commit(&mut self, page: u32, pages: u32) -> bool {
         use windows_sys::Win32::System::Memory::{MEM_COMMIT, PAGE_READWRITE, VirtualAlloc};
         let _zone = larp_tracy::zone_fine!("streamed: arena pages committed");
-        let started = std::time::Instant::now();
-        let (at, len) = (self.address(page), pages as usize * PAGE);
-        // SAFETY: inside the arena's reservation, which is ours.
-        let done = unsafe { VirtualAlloc(at as *const _, len, MEM_COMMIT, PAGE_READWRITE) };
-        add(SYSTEM_NS, started.elapsed().as_nanos() as u64);
-        if done.is_null() {
-            tracing::error!(
-                at = format_args!("{at:#x}"),
-                len = format_args!("{len:#x}"),
-                error = std::io::Error::last_os_error().to_string(),
-                "streamed memory: the host refused to commit pages of the arena; the hand-out is refused"
-            );
-            return false;
+        let end = page + pages;
+        let reused = pages - self.runs_of(page, end, false).iter().map(|(from, to)| to - from).sum::<u32>();
+        for (from, to) in self.runs_of(page, end, false) {
+            let started = std::time::Instant::now();
+            let (at, len) = (self.address(from), (to - from) as usize * PAGE);
+            // SAFETY: inside the arena's reservation, which is ours.
+            let done = unsafe { VirtualAlloc(at as *const _, len, MEM_COMMIT, PAGE_READWRITE) };
+            add(SYSTEM_NS, started.elapsed().as_nanos() as u64);
+            if done.is_null() {
+                tracing::error!(
+                    at = format_args!("{at:#x}"),
+                    len = format_args!("{len:#x}"),
+                    error = std::io::Error::last_os_error().to_string(),
+                    "streamed memory: the host refused to commit pages of the arena; the hand-out is refused"
+                );
+                KEPT_NOW.store(u64::from(self.kept()) * PAGE as u64, Relaxed);
+                return false;
+            }
+            self.set_resident(from, to, true);
+            add(COMMITS, 1);
+            add(COMMIT_BYTES, len as u64);
+            COMMITTED.fetch_add(len as u64, Relaxed);
         }
-        add(COMMITS, 1);
-        add(COMMIT_BYTES, len as u64);
-        COMMITTED.fetch_add(len as u64, Relaxed);
+        add(REUSED_BYTES, u64::from(reused) * PAGE as u64);
+        self.in_use += pages;
+        KEPT_NOW.store(u64::from(self.kept()) * PAGE as u64, Relaxed);
         true
     }
 
     /// The `pages` committed pages from `page`, of a block that goes back
-    /// to the free ones, go back to the system. Refused (said): they stay
-    /// committed and counted, a later hand-out's commit finds them so, and
-    /// the count of committed bytes runs high by them from then on.
-    fn decommit(&self, page: u32, pages: u32) {
-        Self::decommit_at(self.base, page, pages);
-    }
-
-    fn decommit_at(base: usize, page: u32, pages: u32) {
+    /// to the free ones, go back to the system; false if the host refused
+    /// (said): they stay committed and counted, and a later hand-out's commit
+    /// finds them so.
+    fn decommit_at(base: usize, page: u32, pages: u32) -> bool {
         use windows_sys::Win32::System::Memory::{MEM_DECOMMIT, VirtualFree};
         let _zone = larp_tracy::zone_fine!("streamed: arena pages decommitted");
         let started = std::time::Instant::now();
@@ -1350,11 +1482,12 @@ impl State {
                 error = std::io::Error::last_os_error().to_string(),
                 "streamed memory: the host refused to decommit pages of the arena; they stay committed"
             );
-            return;
+            return false;
         }
         add(DECOMMITS, 1);
         add(DECOMMIT_BYTES, len as u64);
         COMMITTED.fetch_sub(len as u64, Relaxed);
+        true
     }
 
     /// A block that holds `bytes`, handed out as `kind`: it counts `bytes`
@@ -1803,7 +1936,11 @@ const REFUSED_ROOM_BYTES: usize = 28;
 /// Bytes the commits and decommits above covered (`LARP_PAGER_LINE`).
 const COMMIT_BYTES: usize = 29;
 const DECOMMIT_BYTES: usize = 30;
-const COUNTS: usize = 31;
+/// Bytes of given-back blocks kept committed, and bytes of hand-outs served
+/// from kept pages without a commit (`LARP_ARENA_KEEP_MB`).
+const KEPT_BYTES: usize = 31;
+const REUSED_BYTES: usize = 32;
+const COUNTS: usize = 33;
 
 static FRAME: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
 static BREACHES: AtomicU64 = AtomicU64::new(0);
@@ -2005,7 +2142,7 @@ pub(crate) fn line(frames: f64) {
         tracing::info!(
             "streamed memory (LARP_PAGER_LINE), {:.0} frames: handed out {} blocks and {} slot runs, given back {} \
              blocks and {} slot runs; arena commits {} ({:.1} MB) and decommits {} ({:.1} MB), {:.1} ms in them; \
-             arena committed now {:.1} MB; loaded textures' pages given up to the system since the start {:.1} MB; \
+             kept {:.1} MB and reused {:.1} MB without a commit, kept now {:.1} MB; arena committed now {:.1} MB; loaded textures' pages given up to the system since the start {:.1} MB; \
              refused {} for the budget, {} for room",
             frames,
             n[BLOCKS_CPU] + n[BLOCKS_GPU],
@@ -2017,6 +2154,9 @@ pub(crate) fn line(frames: f64) {
             n[DECOMMITS],
             mb(n[DECOMMIT_BYTES]),
             n[SYSTEM_NS] as f64 / 1e6,
+            mb(n[KEPT_BYTES]),
+            mb(n[REUSED_BYTES]),
+            mb(KEPT_NOW.load(Relaxed)),
             mb(COMMITTED.load(Relaxed)),
             mb(crate::mips::given_up_bytes()),
             n[REFUSED_BUDGET],
@@ -2079,6 +2219,74 @@ pub(crate) fn line(frames: f64) {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    /// Whether the arena page at `at` is committed, by the kernel's word.
+    fn committed_at(at: usize) -> bool {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, VirtualQuery};
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: a query of the test's own reservation into a local.
+        let n = unsafe { VirtualQuery(at as *const _, &mut info, std::mem::size_of_val(&info)) };
+        n != 0 && info.State == MEM_COMMIT
+    }
+
+    /// `LARP_ARENA_KEEP_MB`: with nothing to keep a given-back block's pages
+    /// go back to the system, as before; with room to keep, they stay
+    /// committed, the next hand-out of them commits nothing and finds the
+    /// last owner's bytes, and past the cap the block is decommitted whole.
+    #[test]
+    fn given_back_blocks_stay_committed_within_the_keep_cap() {
+        use windows_sys::Win32::System::Memory::{MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
+        // SAFETY: a new reservation, the test's own.
+        let base = unsafe { VirtualAlloc(std::ptr::null(), 8 * PAGE, MEM_RESERVE, PAGE_READWRITE) } as usize;
+        assert_ne!(base, 0);
+
+        // Nothing kept: commit at the hand-out, decommit at the give-back.
+        let mut s = State::with_keep(base, 8, 0);
+        let at = s.block(2 * PAGE as u64, Kind::Gpu).expect("a block of two pages");
+        assert!(committed_at(at) && committed_at(at + PAGE));
+        s.give(s.page_of(at).unwrap(), 1, 2);
+        assert!(!committed_at(at) && !committed_at(at + PAGE), "given back to the system");
+        assert_eq!((s.resident_pages, s.in_use, s.kept()), (0, 0, 0));
+
+        // Two pages may be kept.
+        let mut s = State::with_keep(base, 8, 2);
+        let at = s.block(2 * PAGE as u64, Kind::Gpu).unwrap();
+        // SAFETY: the block's committed pages, handed out to the test.
+        unsafe { (at as *mut u32).write(0xC0FFEE) };
+        s.give(s.page_of(at).unwrap(), 1, 2);
+        assert!(committed_at(at) && committed_at(at + PAGE), "kept committed");
+        assert_eq!((s.resident_pages, s.in_use, s.kept()), (2, 0, 2));
+        // The lowest free block is the same one: no commit, old bytes there.
+        let again = s.block(2 * PAGE as u64, Kind::Gpu).unwrap();
+        assert_eq!(again, at);
+        // SAFETY: as above.
+        assert_eq!(unsafe { (at as *const u32).read() }, 0xC0FFEE, "the last owner's bytes, as on the console");
+        assert_eq!((s.resident_pages, s.in_use, s.kept()), (2, 2, 0));
+
+        // A second block of two and a page beside: giving all back keeps
+        // only up to the cap, the rest goes to the system.
+        let other = s.block(2 * PAGE as u64, Kind::Gpu).unwrap();
+        let one = s.block(PAGE as u64, Kind::Gpu).unwrap();
+        assert_eq!((s.resident_pages, s.in_use), (5, 5));
+        s.give(s.page_of(at).unwrap(), 1, 2);
+        s.give(s.page_of(other).unwrap(), 1, 2);
+        s.give(s.page_of(one).unwrap(), 0, 1);
+        assert_eq!(s.in_use, 0);
+        assert!(s.kept() <= 2, "kept {} pages past the cap of 2", s.kept());
+        assert!(committed_at(at) && !committed_at(other) && !committed_at(other + PAGE) && !committed_at(one));
+
+        // A larger block over kept and fresh pages commits only the fresh ones.
+        let big = s.block(4 * PAGE as u64, Kind::Gpu).unwrap();
+        assert_eq!(big, at);
+        assert!((0..4).all(|i| committed_at(big + i * PAGE)));
+        assert_eq!((s.resident_pages, s.in_use, s.kept()), (4, 4, 0));
+        s.give(s.page_of(big).unwrap(), 2, 4);
+        assert_eq!(s.kept(), 0, "four pages are past the cap: the block goes back whole");
+        assert!((0..4).all(|i| !committed_at(big + i * PAGE)));
+
+        // SAFETY: the test's reservation; nothing in it is handed out now.
+        unsafe { VirtualFree(base as *mut _, 0, MEM_RELEASE) };
+    }
 
     #[test]
     fn category_budgets_keep_the_titles_by_default() {
