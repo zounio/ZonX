@@ -760,8 +760,24 @@ pub fn open(base: usize, len: usize) {
         "streamed memory: the layer's allocator serves the pager's hand-outs from this arena (both of the pager's \
          windows)"
     );
+    if loud() {
+        tracing::info!(
+            base = format_args!("{base:#x}"),
+            len = format_args!("{:#x}", pages as usize * PAGE),
+            "streamed memory (LARP_PAGER_LINE): the arena the pager's hand-outs are served from"
+        );
+    }
     // A structure buffer made before the range was known may meet it (counted).
     crate::rt::window_opened(base as u64, len as u64);
+}
+
+/// `LARP_PAGER_LINE=1` (diagnostic, off unless set): the arena's address once,
+/// and its commits and decommits with their bytes in every frame line, at
+/// INFO, where a release build shows them. Counting changes nothing: the
+/// counters are kept in every build.
+fn loud() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_PAGER_LINE").is_ok_and(|v| matches!(v.trim(), "1" | "on")))
 }
 
 /// The arena of `len` bytes could not be reserved: the pager's windows
@@ -1305,6 +1321,7 @@ impl State {
             return false;
         }
         add(COMMITS, 1);
+        add(COMMIT_BYTES, len as u64);
         COMMITTED.fetch_add(len as u64, Relaxed);
         true
     }
@@ -1336,6 +1353,7 @@ impl State {
             return;
         }
         add(DECOMMITS, 1);
+        add(DECOMMIT_BYTES, len as u64);
         COMMITTED.fetch_sub(len as u64, Relaxed);
     }
 
@@ -1782,7 +1800,10 @@ const IN_FLIGHT_NS: usize = 26;
 /// (a refused map's estimate; a refused chunk's blocks or slots).
 const REFUSED_BUDGET_BYTES: usize = 27;
 const REFUSED_ROOM_BYTES: usize = 28;
-const COUNTS: usize = 29;
+/// Bytes the commits and decommits above covered (`LARP_PAGER_LINE`).
+const COMMIT_BYTES: usize = 29;
+const DECOMMIT_BYTES: usize = 30;
+const COUNTS: usize = 31;
 
 static FRAME: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
 static BREACHES: AtomicU64 = AtomicU64::new(0);
@@ -1977,6 +1998,30 @@ pub(crate) fn line(frames: f64) {
         if starved_by_asked_budget(r, from) && !STARVED_SAID.swap(true, Relaxed) {
             tracing::warn!("{}", starved_line(r, since, budget));
         }
+    }
+    if loud() {
+        // `LARP_PAGER_LINE`: the arena's commits and decommits at INFO, with no
+        // registry walk or allocator lock (only the counters above).
+        tracing::info!(
+            "streamed memory (LARP_PAGER_LINE), {:.0} frames: handed out {} blocks and {} slot runs, given back {} \
+             blocks and {} slot runs; arena commits {} ({:.1} MB) and decommits {} ({:.1} MB), {:.1} ms in them; \
+             arena committed now {:.1} MB; loaded textures' pages given up to the system since the start {:.1} MB; \
+             refused {} for the budget, {} for room",
+            frames,
+            n[BLOCKS_CPU] + n[BLOCKS_GPU],
+            n[SLOTS_CPU] + n[SLOTS_GPU],
+            n[FREED_CPU] + n[FREED_GPU],
+            n[FREED_SLOTS_CPU] + n[FREED_SLOTS_GPU],
+            n[COMMITS],
+            mb(n[COMMIT_BYTES]),
+            n[DECOMMITS],
+            mb(n[DECOMMIT_BYTES]),
+            n[SYSTEM_NS] as f64 / 1e6,
+            mb(COMMITTED.load(Relaxed)),
+            mb(crate::mips::given_up_bytes()),
+            n[REFUSED_BUDGET],
+            n[REFUSED_ROOM],
+        );
     }
     // The registry walk and allocator lock below are only for the debug
     // line. Do not stop a title present or streaming worker for a hidden line.
