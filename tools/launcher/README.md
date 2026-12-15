@@ -1,4 +1,4 @@
-# ZonX 1.2.3 launcher
+# ZonX 1.2.4 launcher
 
 Open **Launch ZonX.exe** or use `bin\launch.ps1 -Setup`. The two console shortcuts open the same window with the corresponding console selected. Calling the script directly without `-Setup` still supports unattended launches.
 

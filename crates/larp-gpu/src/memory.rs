@@ -224,6 +224,40 @@ pub(crate) struct Ready {
     pub(crate) base: u32,
 }
 
+/// A directory offset that fits the entry's 32 bits, or `None` where the
+/// page lies past them in its copy: such a page stays unmapped (the fault
+/// path) instead of wrapping to a wrong offset in its copy. Sections and
+/// 4 MiB windows keep real offsets inside, so this guards a larger copy.
+/// (larpcity PR #4974, via CNF-KittyGasm dade403e3.)
+fn directory_offset(offset: u64) -> Option<u32> {
+    u32::try_from(offset).ok()
+}
+
+/// The direct-address path's directory offset for `offset`, or the fault
+/// it returns where the page lies past the directory's 32 bits.
+fn direct_fill_offset(offset: u64) -> Result<u32, &'static str> {
+    directory_offset(offset).ok_or("past the directory's 32-bit offsets")
+}
+
+/// The `(page, offset)` pairs filling a whole copy spanning
+/// `[first, first + len)`: each page-aligned page the copy holds whole
+/// that has no copy yet (`has_copy` false) and whose offset fits the
+/// directory's 32 bits. A page past them is left out (copy number 0,
+/// unmapped); the last directory entry likewise stays empty.
+fn whole_copy_fills(first: u64, len: u64, has_copy: impl Fn(u64) -> bool) -> Vec<(u64, u32)> {
+    let mut fills = Vec::new();
+    let mut at = first.next_multiple_of(PAGE);
+    while at + PAGE <= first + len && at / PAGE < u64::from(MEMORY_PAGES) - 1 {
+        if !has_copy(at / PAGE)
+            && let Some(off) = directory_offset(at - first)
+        {
+            fills.push((at / PAGE, off));
+        }
+        at += PAGE;
+    }
+    fills
+}
+
 impl Memory {
     fn new() -> Option<Memory> {
         let host = host()?;
@@ -358,19 +392,11 @@ impl Memory {
                 // for: a structure is more than 64 KiB.
                 // shortcut: a page of a title buffer inside this one that
                 // has a copy of its own is given this copy too.
-                let mut new_pages: Vec<(u64, u32)> = Vec::new();
                 let (first, len) = {
                     let (first, len) = shadow.span();
                     section.map_or((first, len), |(at, n)| (first + at, n))
                 };
-                let mut at = first.next_multiple_of(PAGE);
-                while at + PAGE <= first + len && at / PAGE < u64::from(MEMORY_PAGES) - 1 {
-                    let p = at / PAGE;
-                    if self.copy_number(p) == 0 {
-                        new_pages.push((p, (at - first) as u32));
-                    }
-                    at += PAGE;
-                }
+                let new_pages = whole_copy_fills(first, len, |page| self.copy_number(page) != 0);
                 self.fill_batch(
                     &new_pages,
                     CopyNumber::try_from(n + 1).expect("copy number is bounded by COPIES"),
@@ -388,10 +414,23 @@ impl Memory {
         };
         let offset = shadow.offset_in(start).unwrap_or(0) - section.map_or(0, |s| s.0);
         if self.copy_number(page) == 0 {
+            let off = match direct_fill_offset(offset) {
+                Ok(off) => off,
+                Err(fault) => {
+                    static ONCE: std::sync::Once = std::sync::Once::new();
+                    ONCE.call_once(|| {
+                        tracing::warn!(
+                            offset,
+                            "title memory by address: a page past the directory's 32-bit offsets is left unmapped"
+                        )
+                    });
+                    return Err(fault);
+                }
+            };
             self.fill(
                 page,
                 CopyNumber::try_from(n + 1).expect("copy number is bounded by COPIES"),
-                offset as u32,
+                off,
             );
             if let Some(Some(c)) = self.copies.get_mut(n) {
                 c.pages.push(page as u32);
@@ -847,6 +886,36 @@ pub(crate) fn ready(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn directory_offsets_fit_or_stay_unmapped() {
+        assert_eq!(directory_offset(0), Some(0));
+        assert_eq!(directory_offset(u64::from(u32::MAX)), Some(u32::MAX));
+        assert_eq!(directory_offset(1 << 32), None);
+        assert_eq!(directory_offset(u64::MAX), None);
+    }
+
+    /// A whole copy fills only the pages whose offsets fit (page `1 << 16`
+    /// sits at offset `1 << 32`: not filled), skips pages that already have
+    /// a copy, and never fills the last directory entry.
+    #[test]
+    fn a_whole_copy_past_the_directory_offsets_leaves_the_page_unmapped() {
+        let fills = whole_copy_fills(0, (1 << 32) + PAGE, |_| false);
+        assert!(fills.contains(&(0, 0)));
+        assert!(fills.contains(&((1 << 16) - 1, 0xffff_0000)));
+        assert!(!fills.iter().any(|&(page, _)| page == 1 << 16));
+        assert_eq!(whole_copy_fills(0, 2 * PAGE, |page| page == 1), vec![(0, 0)]);
+        let last = (u64::from(MEMORY_PAGES) - 1) * PAGE;
+        assert!(whole_copy_fills(last, PAGE, |_| false).is_empty());
+    }
+
+    #[test]
+    fn the_direct_address_path_faults_past_the_directory_offsets() {
+        assert_eq!(direct_fill_offset(0), Ok(0));
+        assert_eq!(direct_fill_offset(u64::from(u32::MAX)), Ok(u32::MAX));
+        assert_eq!(direct_fill_offset(1 << 32), Err("past the directory's 32-bit offsets"));
+        assert_eq!(direct_fill_offset(u64::MAX), Err("past the directory's 32-bit offsets"));
+    }
 
     /// A numbered copy another holder still has (the table that hands it
     /// out, a list that reads it) keeps its number however long ago it was

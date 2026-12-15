@@ -177,9 +177,9 @@ $env:LARP_HITCH_MS = '40'             # every frame of 40 ms+ logged with what t
 # On by themselves; '0' turns each off (try these first if you get more stutter than v1.2.4-amd-full-4):
 # $env:LARP_SHADOW_WAIT = '0'         # shadow draws wait for their pipeline instead of being skipped (fixes far-shadow flicker on AMD)
 # $env:LARP_TILES_AFTER_COPIES = '0'  # texture tile mappings wait for the copies before them (fixes a tile/copy race)
-# Streaming-arena stutter fix (1.2.3; remove this line for the 1.2 behaviour):
-$env:LARP_ARENA_KEEP_MB = '1024'      # given-back pager blocks stay committed up to 1 GB (off when unset)
-# $env:LARP_PAGER_LINE = '1'          # diagnostic: pager commits/decommits, kept and reused MB every frame line
+# Streaming-arena stutter fix (14 December, runtime B96BE26B; remove this line for the old behaviour):
+$env:LARP_ARENA_KEEP_MB = '2048'      # given-back pager blocks stay committed up to 2 GB (off when unset)
+# $env:LARP_PAGER_LINE = '1'        # diagnostic: pager commits/decommits, kept and reused MB every frame line
 # $env:LARP_HITCH_STACKS_MS = '150'   # diagnostic: every thread's stack for a frame still running past 150 ms (large log)
 # $env:LARP_WEATHER_VERIFIED = '1'    # upstream 1.3.1's weather fix (also F10 > World > Weather fix); not together with LARP_WEATHER_FIX
 # --- v1.3.0 RC 2 (EXPERIMENTAL): ports from GimzzyLarp, jaxe, harp, larp-winner and victory-bogdy. Each line can be
@@ -190,7 +190,7 @@ $env:LARP_PRIORITY_BOOST = 'keep'     # the game's call turning Windows' priorit
 $env:LARP_TEXTURE_AT_CACHE = '1'      # per-thread cache for texture lookups (less lock contention on the recording threads)
 $env:LARP_COPY_MEMO = '1'             # per-list memo for buffer-copy lookups while binding
 $env:LARP_KEEP_USED = '1'             # pipelines drawn in earlier runs made at the menu and kept (first run only writes the list)
-$env:LARP_WAIT_SPIN_US = '0'          # the game's waits sleep without polling first (the setting every 1.2.3 test drive used; '50' polls 50 us as in 1.2)
+$env:LARP_WAIT_SPIN_US = '0'          # Temporarily disable wait polling for TV playback testing (was 50 us)
 $env:LARP_ANISOTROPY = '16'           # the game's anisotropic samplers (2x-8x) at 16x at least: sharper roads and ground at angles
 $env:LARP_RT_FAST_TRACE = '1'         # ray-tracing structures built for faster tracing
 $env:LARP_RT_STRUCT_CACHE = '1'       # a reloaded ray-tracing structure with the same inputs reuses the built one ('verify' checks it)
@@ -294,7 +294,7 @@ if (-not $NoPrewarm) {
     }
 }
 # First launch: the package's recommended settings (every graphics setting the title's own). An existing
-# settings.ini is never replaced; one with tree or imposter quality raised gets a warning (upstream #2973).
+# settings.ini is never replaced; one with tree quality raised, or imposter quality past high, gets a warning (upstream #2973).
 $settingsDir = Join-Path $env:LARP_DATA_DIR '7952987A'
 $settings = Join-Path $settingsDir 'settings.ini'
 $recommended = Join-Path $bin 'settings.recommended.ini'
@@ -304,8 +304,8 @@ if (-not (Test-Path -LiteralPath $settings)) {
         Copy-Item -LiteralPath $recommended -Destination $settings
         Write-Host 'settings: recommended settings written to data\7952987A\settings.ini'
     }
-} elseif (Select-String -LiteralPath $settings -Pattern '^\s*(tree_quality|imposter_quality)\s*=\s*(high|ultra)\s*$' -Quiet) {
-    Write-Host 'warning: tree or imposter quality is raised in data\7952987A\settings.ini; trees can vanish while they load. Set both to default (F10).' -ForegroundColor Yellow
+} elseif (Select-String -LiteralPath $settings -Pattern '^\s*(tree_quality\s*=\s*(high|ultra)|imposter_quality\s*=\s*ultra)\s*$' -Quiet) {
+    Write-Host 'warning: tree quality is raised (or imposter quality is ultra) in data\7952987A\settings.ini; trees can vanish while they load. Set tree quality to default and imposters to high or lower (F10).' -ForegroundColor Yellow
 }
 $log = Join-Path $logs 'play.log'
 Set-Location $here
@@ -317,7 +317,7 @@ $args_ += '--'
 if (-not $Intro) { $args_ += '-skipToIIS' }
 Write-Host ''
 Write-Host '  ==============================================' -ForegroundColor Magenta
-Write-Host '     ZonX 1.2.3' -ForegroundColor Cyan
+Write-Host '     ZonX 1.2.4' -ForegroundColor Cyan
 Write-Host '  ==============================================' -ForegroundColor Magenta
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, stream budget $($opt['stream_budget'])"

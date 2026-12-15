@@ -3769,6 +3769,9 @@ fn create() -> windows::core::Result<Host> {
             }
         }
         say_card(adapter.as_ref());
+        if let Some(adapter) = adapter.as_ref() {
+            reserve_video_memory(adapter, "startup");
+        }
         tracing::info!("host device: D3D12 device made");
         Ok(Host {
             device,
@@ -18051,6 +18054,56 @@ pub(crate) fn legal_for(flags: u32, state: u32) -> u32 {
         .fold(state, |s, &(_, _, bits)| s & !bits)
 }
 
+/// Parses `LARP_VRAM_RESERVE`: on unless `0`/`off`/`false`/`no` (unset or
+/// blank: on).
+fn vram_reserve_flag_on(value: Option<&std::ffi::OsStr>) -> bool {
+    value.and_then(|v| v.to_str()).map(str::trim).filter(|v| !v.is_empty()).is_none_or(|v| {
+        v != "0" && !v.eq_ignore_ascii_case("off") && !v.eq_ignore_ascii_case("false") && !v.eq_ignore_ascii_case("no")
+    })
+}
+
+/// Whether the card's local memory is reserved (`LARP_VRAM_RESERVE`, on by
+/// default under Windows; off under Wine).
+fn vram_reserve_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !on_wine() && vram_reserve_flag_on(std::env::var_os("LARP_VRAM_RESERVE").as_deref()))
+}
+
+/// Reserves what the system allows of the card's own memory
+/// (`AvailableForReservation`, by `IDXGIAdapter3::SetVideoMemoryReservation`),
+/// so that under pressure Windows demotes other programs' unreserved memory
+/// before ours. Asked again where it moved by 64 MB or more. (CNF-KittyGasm
+/// 63e2c0ab6.)
+fn reserve_video_memory(adapter: &IDXGIAdapter3, reason: &str) {
+    if !vram_reserve_enabled() {
+        return;
+    }
+    let mut own = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+    // SAFETY: a plain query on a live adapter.
+    if unsafe { adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut own) }.is_err() {
+        return;
+    }
+    let target = own.AvailableForReservation;
+    if target == 0 || own.CurrentReservation.abs_diff(target) < (64u64 << 20) {
+        return;
+    }
+    // SAFETY: `target` is DXGI's own `AvailableForReservation`.
+    match unsafe { adapter.SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, target) } {
+        Ok(()) => tracing::info!(
+            reason,
+            reserved_mb = target >> 20,
+            budget_mb = own.Budget >> 20,
+            "host device: the card's own memory reserved up to what the system allows (LARP_VRAM_RESERVE=0: not)"
+        ),
+        Err(error) => tracing::info!(
+            reason,
+            %error,
+            requested_mb = target >> 20,
+            "host device: the card's memory could not be reserved; going on without"
+        ),
+    }
+}
+
 impl Host {
     /// The card's memory as the system accounts it to this process, in
     /// bytes: the budget and the use of the card's own memory, then of the
@@ -18073,8 +18126,9 @@ impl Host {
         // said at once, with what was in use at the last look, so the log
         // has the moment. (It fell from 11,242 MB to some 10,300 MB with
         // the first world frame in seven runs, and the memory line,
-        // seconds later, was the first to show it. We reserve nothing
-        // and make the swap chain once, at the start.)
+        // seconds later, was the first to show it. The swap chain is made
+        // once, at the start; the reservation floor is asked for again
+        // here: `reserve_video_memory`.)
         static LAST: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
         let now = [own.Budget, own.CurrentUsage, shared.CurrentUsage];
         let last = [0, 1, 2].map(|i| LAST[i].swap(now[i], Ordering::Relaxed));
@@ -18088,6 +18142,7 @@ impl Host {
                 last[1] >> 20,
                 last[2] >> 20
             );
+            reserve_video_memory(adapter, "budget-change");
             self.log_video_memory("right after that change");
         }
         Some([own.Budget, own.CurrentUsage, shared.Budget, shared.CurrentUsage])
@@ -18221,7 +18276,7 @@ impl Host {
     /// Both of the system's memory groups for this process, in bytes: for
     /// the card's own memory and then for the PC's memory shared with the
     /// card, the budget, the use, what could still be reserved and what
-    /// is reserved (the layer reserves none).
+    /// is reserved (`reserve_video_memory`).
     pub(crate) fn video_memory_groups(&self) -> Option<[[u64; 4]; 2]> {
         let adapter = self.adapter.as_ref()?;
         let mut own = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
@@ -20688,5 +20743,28 @@ mod mips_retire_batch_tests {
         let (empty, empty_bytes) = dedup_buffers_by_key(Vec::<Buf>::new(), |b| b.ptr, |b| b.bytes);
         assert!(empty.is_empty());
         assert_eq!(empty_bytes, 0);
+    }
+}
+
+#[cfg(test)]
+mod vram_reserve_tests {
+    use std::ffi::OsStr;
+
+    use super::vram_reserve_flag_on;
+
+    #[test]
+    fn default_and_truthy_values_enable_reservation() {
+        assert!(vram_reserve_flag_on(None));
+        assert!(vram_reserve_flag_on(Some(OsStr::new(""))));
+        assert!(vram_reserve_flag_on(Some(OsStr::new("   "))));
+        assert!(vram_reserve_flag_on(Some(OsStr::new("1"))));
+        assert!(vram_reserve_flag_on(Some(OsStr::new("true"))));
+    }
+
+    #[test]
+    fn explicit_falsy_values_disable_reservation() {
+        for v in ["0", "off", "OFF", "false", "No"] {
+            assert!(!vram_reserve_flag_on(Some(OsStr::new(v))), "{v}");
+        }
     }
 }
