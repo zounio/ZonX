@@ -7,6 +7,12 @@ pub(super) struct Scopes {
 }
 
 impl Scopes {
+    pub(super) fn prepend(&mut self, n: usize, ends: &mut [usize], check_at: &mut Option<usize>) {
+        for cut in self.cuts.iter_mut().chain(ends).chain(check_at) {
+            *cut += n;
+        }
+    }
+
     pub(super) fn end(&mut self) {
         self.named.clear();
     }
@@ -73,6 +79,22 @@ mod tests {
     enum Event {
         Execute(Vec<&'static str>),
         Signal(u64),
+    }
+
+    #[test]
+    fn folding_preserves_cuts_marks_and_the_separate_card_check() {
+        let mut scopes = Scopes { cuts: vec![1], ..Default::default() };
+        let mut ends = vec![2];
+        let mut check = Some(3);
+        scopes.prepend(2, &mut ends, &mut check);
+        ends.push(check.unwrap());
+        let (events, marks, last) = submit(&scopes, &["up1","up2","a","b","c","check"], &ends);
+        assert_eq!(marks, [41, 42]);
+        assert_eq!(last, 43);
+        assert_eq!(events, vec![
+            Event::Execute(vec!["up1","up2","a"]), Event::Execute(vec!["b"]), Event::Signal(41),
+            Event::Execute(vec!["c"]), Event::Signal(42), Event::Execute(vec!["check"]), Event::Signal(43)
+        ]);
     }
 
     fn submit(

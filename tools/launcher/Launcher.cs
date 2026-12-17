@@ -23,7 +23,7 @@ using System.Windows.Forms;
 
 static class Launcher
 {
-    internal const string Version = "1.3.2";
+    internal const string Version = "1.3.3";
     internal const string Title = "ZonX " + Version;
 
     [STAThread]

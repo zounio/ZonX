@@ -98,6 +98,8 @@
 
 mod alike;
 mod bitcode;
+#[cfg(test)]
+mod gi_reflect_tests;
 /// Typed buffer accesses run on the host GPU (normalized codes, d16 data).
 #[cfg(test)]
 mod buffer_tests;

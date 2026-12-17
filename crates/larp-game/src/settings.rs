@@ -25,6 +25,7 @@ pub enum Kind {
 /// What an option sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
+    FullSizeReflections,
     /// A field of the title's settings block, at this offset.
     Field { at: usize, kind: Kind },
     /// The render size while an upscaler of ours answers the title's, as
@@ -199,7 +200,7 @@ impl Target {
             Target::FirstPersonVehicleFov => Some("same as 1P FOV"),
             Target::Vignette | Target::FilmGrain | Target::LensFlares | Target::DepthOfField | Target::DarkEdges => Some("on"),
             Target::Fov(_) => Some("the title's own"),
-            Target::WeatherFix => Some("off"),
+            Target::FullSizeReflections | Target::WeatherFix => Some("off"),
         }
     }
 
@@ -233,6 +234,7 @@ impl Target {
             | Target::DepthOfField
             | Target::DarkEdges
             | Target::Fov(_)
+            | Target::FullSizeReflections
             | Target::WeatherFix
             | Target::CrowdDensity
             | Target::TrafficDensity
@@ -889,6 +891,16 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Now,
         env: Some("LARP_FIRST_PERSON_VEHICLE_FOV"),
+    },
+    Setting {
+        key: "full_size_reflections",
+        page: Page::Picture,
+        label: "Full-size car paint reflections",
+        about: "At High global illumination, trace car paint at full resolution. Glass and water stay at half resolution. May reduce FPS. Off by default. Restart to apply. Requires game build 1.0.2.1.",
+        target: Target::FullSizeReflections,
+        choices: SWITCH,
+        when: When::Start("reflection buffers are configured at startup"),
+        env: None,
     },
     Setting {
         key: "vignette",

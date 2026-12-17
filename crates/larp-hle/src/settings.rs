@@ -408,7 +408,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
                     .filter(|v| v.is_finite() && (70.0..=120.0).contains(v))
             }
         }
-        Target::NvapiCvv | Target::HdrOutput | Target::Vignette | Target::FilmGrain | Target::LensFlares | Target::WeatherFix | Target::DepthOfField | Target::DarkEdges => {
+        Target::NvapiCvv | Target::HdrOutput | Target::Vignette | Target::FilmGrain | Target::LensFlares | Target::WeatherFix | Target::DepthOfField | Target::DarkEdges | Target::FullSizeReflections => {
             switch_value(&text)
         }
         // Nits, any number of the variable's range (`larp_gpu::hdr`).
@@ -502,6 +502,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::FilmGrain => crate::screenfx::set(crate::screenfx::Effect::FilmGrain, value == Some(0.0)),
         Target::LensFlares => crate::screenfx::set(crate::screenfx::Effect::LensFlares, value == Some(0.0)),
         Target::DepthOfField => larp_gpu::shader_cache::ask_depth_of_field(value != Some(0.0)),
+        Target::FullSizeReflections => crate::reflections::set(value.map(|v| v >= 0.5)),
         Target::DarkEdges => larp_gpu::shader_cache::ask_dark_edges(value != Some(0.0)),
         Target::Fov(view) => crate::fov::set(view, value.map(|v| v as f32)),
         Target::WeatherFix => crate::weather::set(value.map(|v| v >= 0.5)),
@@ -569,6 +570,7 @@ fn ours_status(target: Target) -> String {
         Target::FrameGenerator => larp_gpu::dlssfg::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
         Target::NvapiCvv => larp_gpu::nvapi::status(),
+        Target::FullSizeReflections => crate::reflections::status(),
         Target::WeatherFix => crate::weather::status(),
         Target::World(_) => crate::world::status(),
         Target::Language
@@ -1227,6 +1229,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FilmGrain
             | Target::LensFlares
             | Target::DepthOfField
+            | Target::FullSizeReflections
             | Target::DarkEdges
             | Target::HdrOutput
             | Target::HdrPaperWhite
@@ -1289,6 +1292,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FilmGrain
             | Target::LensFlares
             | Target::DepthOfField
+            | Target::FullSizeReflections
             | Target::DarkEdges
             | Target::HdrOutput
             | Target::HdrPaperWhite

@@ -723,3 +723,13 @@ fn at_exit() {
     let frames = crate::frame::current().saturating_sub(FIRST_FRAME.load(Relaxed)).max(1) as f64;
     say(&total, frames, "summary since start (at exit)");
 }
+
+// Plan while the original pointers are valid. The worker receives only owned lists.
+// Preserve the same dependency-checked cuts as synchronous send-as-prepared.
+pub(crate) fn detach_groups(lists: &[This]) -> Vec<(Vec<crate::list::Detached>, Vec<usize>)> {
+    if mode() != LIVE || lists.len() < 2 {
+        return vec![crate::list::detach(lists)];
+    }
+    let p = plan(lists);
+    p.bounds.windows(2).map(|w| crate::list::detach(&lists[w[0]..w[1]])).collect()
+}

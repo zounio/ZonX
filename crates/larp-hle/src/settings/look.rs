@@ -223,7 +223,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     ("look.tab.graphics", &[("look.section.generation", &["frame_generation", "frame_generator"])]),
     ("look.tab.quality", &[
         ("look.section.effects", &["vignette", "film_grain", "lens_flares", "depth_of_field", "dark_edges", "motion_blur_limit", "motion_blur_scale"]),
-        ("look.section.image", &["texture_detail", "scaling_mode", "taa", "hdr_paper_white", "hdr_peak_nits", "nvapi_cvv"]),
+        ("look.section.image", &["texture_detail", "full_size_reflections", "scaling_mode", "taa", "hdr_paper_white", "hdr_peak_nits", "nvapi_cvv"]),
     ]),
     ("look.tab.cheats", &[
         ("look.section.world_time", &["weather", "weather_frozen", "clock", "clock_paused", "time_scale"]),

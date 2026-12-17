@@ -52,8 +52,13 @@ if ($opt['upscaler_scale'] -ne 'default' -and $opt['upscaler_scale'] -notmatch '
     throw "${ini}: upscaler_scale is default or a number in 0.33..1.0, not $($opt['upscaler_scale'])"
 }
 
-# Only these switches: none taken over from the shell this is started in.
-Get-ChildItem env:LARP_* | ForEach-Object { Remove-Item "env:$($_.Name)" }
+# Retain only explicit boolean opt-outs for the 1.3.3 changes.
+$optOut = @('LARP_SUBMIT_AHEAD','LARP_FOLD_SENDS','LARP_COALESCE_SENDS','LARP_ASYNC_RESIDENT',
+            'LARP_AMD_PLAIN_BRANCHES','LARP_AMD_SKIP_LENS_PREPASS','LARP_GI_REFLECT_FIX','LARP_CULL_FIRST')
+Get-ChildItem env:LARP_* | ForEach-Object {
+    if ($_.Name -in $optOut -and $_.Value.Trim() -in '0','off','false','no') { Set-Item "env:$($_.Name)" '0' }
+    else { Remove-Item "env:$($_.Name)" }
+}
 $math = $opt['shader_math']
 if ($math -notin 'ask','normal','advanced') { throw 'Set shader_math to ask, normal or advanced in options.ini.' }
 if ($math -eq 'ask') {
@@ -123,6 +128,10 @@ $xess = Join-Path $bin 'xess'
 if (Test-Path -LiteralPath (Join-Path $xess 'libxess.dll')) { $env:LARP_XESS_PATH = $xess }
 # A submission's lists sent in groups as each is prepared (about 0.5 ms earlier on the GPU).
 $env:LARP_SEND_AS_PREPARED = '1'
+# Keep individual overrides for comparisons and driver workarounds.
+if (-not $env:LARP_SUBMIT_AHEAD) { $env:LARP_SUBMIT_AHEAD = '1' }
+if (-not $env:LARP_FOLD_SENDS) { $env:LARP_FOLD_SENDS = '1' }
+if (-not $env:LARP_ASYNC_RESIDENT) { $env:LARP_ASYNC_RESIDENT = '1' }
 # The game's 30 s watchdog fed while one of LARP's own waits is open (never for the game's own hangs).
 $env:LARP_FEED_ON_STALL = '1'
 # Render and recording threads raised to the job pools' priority (the core-reserve half needs a hybrid CPU).
@@ -193,7 +202,7 @@ $env:LARP_HITCH_MS = '40'             # every frame of 40 ms+ logged with what t
 $env:LARP_ARENA_KEEP_MB = '2048'      # given-back pager blocks stay committed up to 2 GB (off when unset)
 # $env:LARP_PAGER_LINE = '1'        # diagnostic: pager commits/decommits, kept and reused MB every frame line
 # $env:LARP_HITCH_STACKS_MS = '150'   # diagnostic: every thread's stack for a frame still running past 150 ms (large log)
-# $env:LARP_WEATHER_VERIFIED = '1'    # upstream 1.3.1's weather fix (also F10 > World > Weather fix); not together with LARP_WEATHER_FIX
+# $env:LARP_WEATHER_VERIFIED = '1'    # upstream 1.3.2's weather fix (also F10 > World > Weather fix); not together with LARP_WEATHER_FIX
 #     commented out on its own; if something looks wrong, turn them off one at a time and tell us which one it was.
 # $env:LARP_MESH_EXACT = '1'          # RC 6: commented out for RDNA 4 (caused under-bridge shadow flicker on RX 9070 XT; uncomment on RX 6000 / gun-shop crashes)
 $env:LARP_TITLE_PRIO_CLAMP = '1'      # the game's threads at above normal at most (priority inversion; fewer 50 ms+ frames)
@@ -222,7 +231,7 @@ $env:LARP_ASYNC_COMPUTE = '0'         # RC 3: async compute off (+7-9% fps on an
 # $env:LARP_OPT_FENCE_WAIT = '0'      # the game's fence spin back instead of WaitOnAddress
 $env:LARP_DSTORAGE_PRIORITY = '0'     # DirectStorage workers at normal priority (unset = below normal)
 $env:LARP_AUDIO_OFFLOAD = '1'         # Opus decode and convolution reverb on their own threads, off the game's mixer thread
-$env:LARP_WEATHER_VERIFIED = '1'      # upstream 1.3.1's verified weather fix (also F10 > Weather fix); not with LARP_WEATHER_FIX
+$env:LARP_WEATHER_VERIFIED = '1'      # upstream 1.3.2's verified weather fix (also F10 > Weather fix); not with LARP_WEATHER_FIX
 $env:LARP_NO_AIM_VIGNETTE = '1'       # no vignette / exposure re-meter when aiming or moving fast (fixes the aim stutter)
 # Experimental (each one alone can be commented out if something looks wrong):
 $env:LARP_CASTABLE_FORMATS = 'auto' # RDNA 4 DCC (native AGS detection): written sRGB textures typed + castable instead of typeless (falls back if the driver refuses)
@@ -329,7 +338,7 @@ $args_ += '--'
 if (-not $Intro) { $args_ += '-skipToIIS' }
 Write-Host ''
 Write-Host '  ==============================================' -ForegroundColor Magenta
-Write-Host '     ZonX 1.3.2' -ForegroundColor Cyan
+Write-Host '     ZonX 1.3.3' -ForegroundColor Cyan
 Write-Host '  ==============================================' -ForegroundColor Magenta
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, stream budget $($opt['stream_budget'])"

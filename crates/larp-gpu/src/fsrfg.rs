@@ -945,7 +945,7 @@ mod tests {
                 };
                 effect.generate(&list, &frame, Some(&mut proxy)).unwrap();
                 list.Close().unwrap();
-                queue.ExecuteCommandLists(&[Some(list.cast().unwrap())]);
+                crate::paging::execute(&queue, &[Some(list.cast().unwrap())]);
                 crate::antilag::end_of_frame();
                 chain.Present(0, windows::Win32::Graphics::Dxgi::DXGI_PRESENT(0)).ok().unwrap();
                 in_flight.push((allocator, list));

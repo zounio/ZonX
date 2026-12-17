@@ -412,6 +412,7 @@ impl Pending {
             || self.shaders.iter().any(|s| crate::draw::BAKE_PIXEL_SHADERS.contains(&s.hash.as_str()))
             // The title's shadows: a far cascade is drawn once and kept, so a skipped caster
             // stays missing and the shadow flickers (frontier exp10, `LARP_SHADOW_WAIT`).
+            || (self.shaders.iter().any(|s| s.cull) && crate::cullfirst::on())
             || (self.shaders.iter().any(|s| s.shadow) && crate::cullfirst::shadow_wait())
     }
 
@@ -3060,6 +3061,46 @@ const AMD_GLASS_PREPASS: &str = "cad3ecfdcdcf2a7d";
 /// same way in both (the container's BLAKE3, 16 hex digits). `LARP_HEAT_HAZE=1` keeps it.
 const HEAT_HAZE: &str = "731a39171b568298";
 
+/// The alpha prepass pixel program of car lamp lenses (PS_AlphaPrepass, `3f1c61d954b46f31`): on
+/// AMD cards its pipelines are left out by default ([`lens_prepass_left_out`]), which takes away
+/// the "TV static" sparkle on head and tail lamp lenses there (the lens itself is drawn by other
+/// programs and stays). Provisional, until the program's translation is fixed on AMD.
+const AMD_LENS_PREPASS: &str = "3f1c61d954b46f31";
+
+/// Whether the lamp lens prepass is left out, `asked` being `LARP_AMD_SKIP_LENS_PREPASS`
+/// (`0`/`off`/`false`/`no` keep it): on AMD cards only.
+fn lens_prepass_left_out(is_amd: bool, asked: Option<&str>) -> bool {
+    let kept = asked.map(str::trim).is_some_and(|v| {
+        v == "0" || v.eq_ignore_ascii_case("off") || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("no")
+    });
+    is_amd && !kept
+}
+
+#[test]
+fn the_lens_prepass_is_left_out_on_amd_only_unless_kept() {
+    assert!(lens_prepass_left_out(true, None));
+    assert!(lens_prepass_left_out(true, Some("1")));
+    assert!(lens_prepass_left_out(true, Some("")));
+    assert!(!lens_prepass_left_out(true, Some("0")));
+    assert!(!lens_prepass_left_out(true, Some(" off ")));
+    assert!(!lens_prepass_left_out(false, None));
+    assert!(!lens_prepass_left_out(false, Some("1")));
+}
+
+fn amd_lens_left_out(shaders: &[Arc<Shader>]) -> bool {
+    static OUT: OnceLock<bool> = OnceLock::new();
+    let out = *OUT.get_or_init(|| {
+        let is_amd = crate::host::host().is_some_and(|h| h.is_amd());
+        let asked = std::env::var("LARP_AMD_SKIP_LENS_PREPASS").ok();
+        let out = lens_prepass_left_out(is_amd, asked.as_deref());
+        if is_amd {
+            tracing::info!(left_out = out, "pipelines: the lamp lens prepass on this AMD card (LARP_AMD_SKIP_LENS_PREPASS)");
+        }
+        out
+    });
+    out && shaders.iter().any(|s| s.hash.eq_ignore_ascii_case(AMD_LENS_PREPASS))
+}
+
 /// Parses `LARP_LEAVE_OUT` hashes (with an optional `0x` prefix) and invalid entries.
 fn parse_leave_out(value: Option<&str>) -> (Vec<String>, Vec<String>) {
     let mut hashes = Vec::new();
@@ -3200,6 +3241,9 @@ fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
     }
     if amd_glass_left_out(shaders) {
         return Some("AMD amdxc64 breakable-glass prepass crash workaround (LARP_AMD_GLASS_PREPASS=1 keeps it)");
+    }
+    if amd_lens_left_out(shaders) {
+        return Some("the lamp lens prepass on AMD (LARP_AMD_SKIP_LENS_PREPASS=0 keeps it)");
     }
     if heat_haze_left_out(shaders) {
         return Some("ZonX skips the heat-haze pass to prevent shadow flicker. LARP_HEAT_HAZE=1 enables it.");

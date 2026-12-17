@@ -183,6 +183,36 @@ type SmallList = (
     ID3D12GraphicsCommandList,
     Vec<std::sync::Arc<crate::shadow::Shadow>>,
 );
+// Adapted from sousanamain/larp rc.6-beta.2. Only uploads with explicit
+// COPY_DEST -> COMMON transitions may share an execute with the title.
+static FOLDED_UPLOADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+thread_local! {
+    static PRE_GRAPHICS: std::cell::RefCell<(bool, Vec<Option<ID3D12CommandList>>)> =
+        const { std::cell::RefCell::new((false, Vec::new())) };
+}
+
+fn coalesce_sends() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = ["LARP_COALESCE_SENDS", "LARP_FOLD_SENDS"].iter().all(|key|
+            !std::env::var(key).is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")));
+        tracing::info!(on, "ZonX folds graphics uploads (LARP_FOLD_SENDS)");
+        on
+    })
+}
+
+fn coalescing_graphics() -> bool {
+    PRE_GRAPHICS.with(|p| p.borrow().0)
+}
+
+struct PreGraphicsGuard<'a>(&'a Host);
+impl Drop for PreGraphicsGuard<'_> {
+    fn drop(&mut self) {
+        self.0.flush_pre_graphics();
+        PRE_GRAPHICS.with(|p| p.borrow_mut().0 = false);
+    }
+}
+
 static SMALL_LISTS: Mutex<Vec<SmallList>> = Mutex::new(Vec::new());
 
 /// The copy queue's lists ([`Host::copy_send`]), each with the submission
@@ -9391,10 +9421,13 @@ impl Host {
                 for send in &owned {
                     list.CopyBufferRegion(&send.copy.buffer, 0, &send.upload, send.offset, send.len);
                 }
+                if coalescing_graphics() {
+                    finish_uploads(&list, owned.iter().map(|s| &s.copy.buffer));
+                }
                 crate::cardzones::layer_close(&list);
                 crate::submitzones::host(|| -> windows::core::Result<()> {
                     list.Close()?;
-                    self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
+                    self.execute_or_queue_graphics(list.cast()?);
                     Ok(())
                 })?;
                 Ok(())
@@ -9469,10 +9502,13 @@ impl Host {
                 for send in &owned {
                     list.CopyBufferRegion(&send.copy.buffer, 0, &send.upload, send.offset, send.len);
                 }
+                if coalescing_graphics() {
+                    finish_uploads(&list, owned.iter().map(|s| &s.copy.buffer));
+                }
                 crate::cardzones::layer_close(&list);
                 crate::submitzones::host(|| -> windows::core::Result<()> {
                     list.Close()?;
-                    self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
+                    self.execute_or_queue_graphics(list.cast()?);
                     Ok(())
                 })?;
                 Ok(())
@@ -9587,8 +9623,11 @@ fn copy_on_graphics() -> bool {
         if count == 0 {
             return;
         }
+        let folding = Self::copy_on_graphics() && coalescing_graphics();
         let mut emit_run = |list: &ID3D12GraphicsCommandList, k: usize, local: &mut [u64; 2 * COPY_CLASSES]| {
+            let mut destinations = Vec::new();
             runs.emit(k, info, opt, |i, len| {
+                if folding { destinations.push(copies[i].to); }
                 let c = &copies[i];
                 // SAFETY: the list is open and the caller keeps both buffers alive.
                 // Emission joins only contiguous ranges in the same pair of buffers.
@@ -9596,6 +9635,7 @@ fn copy_on_graphics() -> bool {
                 local[2 * c.class as usize] += 1;
                 local[2 * c.class as usize + 1] += len;
             });
+            if folding { finish_uploads(list, destinations); }
         };
         if Self::copy_on_graphics() {
             self.graphics_send(crate::queues::SEND_READBACK, |_| false);
@@ -9613,7 +9653,7 @@ fn copy_on_graphics() -> bool {
                         emit_run(&list, r_idx, &mut total_local);
                         crate::cardzones::layer_close(&list);
                         list.Close()?;
-                        self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
+                        self.execute_or_queue_graphics(list.cast()?);
                         Ok(())
                     })
                 };
@@ -9666,7 +9706,7 @@ fn copy_on_graphics() -> bool {
                             emit_run(&list, r_idx, &mut local);
                         }
                         list.Close()?;
-                        self.copy_queue.ExecuteCommandLists(&[Some(list.cast()?)]);
+                        crate::paging::execute(&self.copy_queue, &[Some(list.cast()?)]);
                         Ok(())
                     })
                 };
@@ -9699,7 +9739,7 @@ fn copy_on_graphics() -> bool {
                 crate::submitzones::host(|| -> windows::core::Result<()> {
                     emit_run(&list, r_idx, &mut total_local);
                     list.Close()?;
-                    self.copy_queue.ExecuteCommandLists(&[Some(list.cast()?)]);
+                    crate::paging::execute(&self.copy_queue, &[Some(list.cast()?)]);
                     Ok(())
                 })
             };
@@ -9896,7 +9936,7 @@ fn copy_on_graphics() -> bool {
                         list.Close()?;
                         closed.push(Some(list.cast::<ID3D12CommandList>()?));
                     }
-                    self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&closed);
+                    crate::paging::execute(&self.queues[crate::queues::GRAPHICS], &closed);
                     Ok(())
                 })?;
                 if let Some(part) = execute_part {
@@ -10069,7 +10109,7 @@ fn copy_on_graphics() -> bool {
                     }
                     closed.push(Some(list.cast::<ID3D12CommandList>()?));
                 }
-                self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&closed);
+                crate::paging::execute(&self.queues[crate::queues::GRAPHICS], &closed);
                 Ok(())
             })
         };
@@ -10165,7 +10205,7 @@ fn copy_on_graphics() -> bool {
                 crate::cardzones::layer_close(&list);
                 crate::submitzones::host(|| -> windows::core::Result<()> {
                     list.Close()?;
-                    self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
+                    crate::paging::execute(&self.queues[crate::queues::GRAPHICS], &[Some(list.cast()?)]);
                     Ok(())
                 })?;
                 Ok(())
@@ -10478,6 +10518,7 @@ fn copy_on_graphics() -> bool {
                         allocator.Reset()?;
                         list.Reset(allocator, None)
                     })?;
+                    self.flush_pre_graphics();
                     crate::cardzones::layer(list, true, "layer: card copies brought up to date");
                     let copies = |shadow: &crate::shadow::Shadow, staging: &ID3D12Resource, ranges: &[(usize, usize)]| {
                         for &(a, b) in ranges {
@@ -10538,7 +10579,7 @@ fn copy_on_graphics() -> bool {
                     crate::cardzones::layer_close(list);
                     crate::submitzones::host(|| -> windows::core::Result<()> {
                         list.Close()?;
-                        self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
+                        crate::paging::execute(&self.queues[crate::queues::GRAPHICS], &[Some(list.cast()?)]);
                         Ok(())
                     })?;
                     Ok(())
@@ -10569,6 +10610,7 @@ fn copy_on_graphics() -> bool {
                         allocator.Reset()?;
                         list.Reset(allocator, None)
                     })?;
+                    self.flush_pre_graphics();
                     crate::cardzones::layer(list, true, "layer: copies between card copies");
                     for c in &copies {
                         list.CopyBufferRegion(&c.dst.buffer, c.to, &c.src.buffer, c.from, c.len);
@@ -10576,7 +10618,7 @@ fn copy_on_graphics() -> bool {
                     crate::cardzones::layer_close(list);
                     crate::submitzones::host(|| -> windows::core::Result<()> {
                         list.Close()?;
-                        self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
+                        crate::paging::execute(&self.queues[crate::queues::GRAPHICS], &[Some(list.cast()?)]);
                         Ok(())
                     })?;
                     Ok(())
@@ -10827,7 +10869,7 @@ fn copy_on_graphics() -> bool {
                 }
                 list.Close()?;
                 let graphics = &self.queues[crate::queues::GRAPHICS];
-                graphics.ExecuteCommandLists(&[Some(list.cast::<ID3D12CommandList>()?)]);
+                crate::paging::execute(&graphics, &[Some(list.cast::<ID3D12CommandList>()?)]);
                 graphics.Signal(fence, sent)?;
                 self.card_sent(crate::queues::GRAPHICS);
                 fence.SetEventOnCompletion(sent, event)?;
@@ -10976,7 +11018,7 @@ fn copy_on_graphics() -> bool {
                     self.signalled[crate::queues::COMPUTE].load(Ordering::Acquire),
                     crate::queues::WHY_SEND,
                 );
-                graphics.ExecuteCommandLists(&lists);
+                crate::paging::execute(&graphics, &lists);
                 graphics.Signal(&fence, sent)?;
                 {
                     let mut mark = RELAY_FETCH.lock().unwrap_or_else(|e| e.into_inner());
@@ -11414,7 +11456,7 @@ fn copy_on_graphics() -> bool {
                         list.CopyBufferRegion(fetched, at, &plan.ranges[i].shadow.buffer, lo as u64, (hi - lo) as u64);
                     }
                     list.Close()?;
-                    self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
+                    crate::paging::execute(&self.queues[crate::queues::GRAPHICS], &[Some(list.cast()?)]);
                     self.card_sent(crate::queues::GRAPHICS);
                     let value = self.signal(submitted, crate::queues::GRAPHICS)?;
                     self.fences[crate::queues::GRAPHICS].SetEventOnCompletion(value, self.event)?;
@@ -11608,7 +11650,7 @@ fn copy_on_graphics() -> bool {
     fn execute_scoped(&self, queue: usize, lists: &[Option<ID3D12CommandList>], scopes: &scopes::Scopes, base: usize) {
         scopes.execute(lists, base, |call| {
             // SAFETY: closed lists and our queue.
-            unsafe { self.queues[queue].ExecuteCommandLists(call) };
+            unsafe { crate::paging::execute(&self.queues[queue], call) };
         });
     }
 
@@ -11734,6 +11776,36 @@ fn copy_on_graphics() -> bool {
         }
     }
 
+    fn execute_or_queue_graphics(&self, list: ID3D12CommandList) {
+        let queued = PRE_GRAPHICS.with(|p| {
+            let mut st = p.borrow_mut();
+            if st.0 {
+                st.1.push(Some(list.clone()));
+                true
+            } else {
+                false
+            }
+        });
+        if !queued {
+            // SAFETY: closed list and our graphics queue.
+            unsafe { crate::paging::execute(&self.queues[crate::queues::GRAPHICS], &[Some(list)]) };
+        }
+    }
+
+    fn take_pre_graphics(&self) -> Vec<Option<ID3D12CommandList>> {
+        PRE_GRAPHICS.with(|p| std::mem::take(&mut p.borrow_mut().1))
+    }
+
+    fn flush_pre_graphics(&self) {
+        let queued = self.take_pre_graphics();
+        if !queued.is_empty() {
+            crate::submitzones::host(|| {
+                // SAFETY: closed lists and our graphics queue.
+                unsafe { crate::paging::execute(&self.queues[crate::queues::GRAPHICS], &queued) };
+            });
+        }
+    }
+
     /// After a submission's sends to the graphics queue (if it made any):
     /// the graphics queue's fence is signalled behind them, and the value is
     /// what every compute queue submission from here on goes behind
@@ -11759,6 +11831,7 @@ fn copy_on_graphics() -> bool {
     /// tiles. Either way the send is marked, so that every compute submission
     /// from here on goes behind it ([`Host::sends_signal`]).
     pub(crate) fn tiles_send(&self, unmaps: bool, send: impl FnOnce(&ID3D12CommandQueue)) {
+        self.flush_pre_graphics();
         Self::send_tile_mappings(
             unmaps,
             || self.behind_copies(crate::queues::GRAPHICS),
@@ -12051,7 +12124,7 @@ fn copy_on_graphics() -> bool {
     pub(crate) fn run_own(&self, list: &ID3D12GraphicsCommandList, fence: &ID3D12Fence, value: u64) -> windows::core::Result<()> {
         // SAFETY: a closed list, our queue and the caller's fence.
         unsafe {
-            self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
+            crate::paging::execute(&self.queues[crate::queues::GRAPHICS], &[Some(list.cast()?)]);
             self.queues[crate::queues::GRAPHICS].Signal(fence, value)?;
         }
         self.card_sent(crate::queues::GRAPHICS);
@@ -12554,6 +12627,11 @@ fn copy_on_graphics() -> bool {
         // Taken buffers' and buffer objects' bytes
         // (`crate::shadow::owned_sends`): up ahead of everything.
         crate::submitzones::to(crate::submitzones::Place::SmallSend);
+        let guard = (late && queue == crate::queues::GRAPHICS && coalesce_sends()
+            && !coalescing_graphics()).then(|| {
+            PRE_GRAPHICS.with(|p| p.borrow_mut().0 = true);
+            PreGraphicsGuard(self)
+        });
         if crate::perf_flags::opt_copy_batch() {
             self.small_and_heap_send(this_submission);
         } else {
@@ -12586,7 +12664,7 @@ fn copy_on_graphics() -> bool {
         // back to COMMON only at the call's end, so read as a root SRV in the
         // same call it is still COPY_DEST (debug layer #538; CNF-KittyGasm
         // 2.1.0 ties it to AMD 0x887A0006 hangs). Its index in `lists`.
-        let check_at = card.as_ref().and_then(|c| c.check.as_ref()).map(|_| lists.len());
+        let mut check_at = card.as_ref().and_then(|c| c.check.as_ref()).map(|_| lists.len());
         if let Some(check) = card.as_ref().and_then(|c| c.check.clone()) {
             lists.push(Some(check));
         }
@@ -12599,7 +12677,22 @@ fn copy_on_graphics() -> bool {
                 settled += settling.elapsed();
             }
         }
-        self.sends_signal(&mut submitted, late);
+        let mut folded = false;
+        if guard.is_some() {
+            let mut uploads = self.take_pre_graphics();
+            let shift = uploads.len();
+            if shift != 0 {
+                FOLDED_UPLOADS.fetch_add(shift as u64, Ordering::Relaxed);
+                uploads.append(&mut lists);
+                lists = uploads;
+                scopes.prepend(shift, &mut ends, &mut check_at);
+                folded = self.sends_made.swap(false, Ordering::Relaxed);
+            }
+        }
+        drop(guard);
+        if !folded {
+            self.sends_signal(&mut submitted, late);
+        }
         let prepared = std::time::Instant::now();
         // What the lists touch, kept with the flight for the other queue's
         // work while they may run; the lists behind the other queue's
@@ -12674,6 +12767,9 @@ fn copy_on_graphics() -> bool {
                 Ok(sent) => sent,
                 Err(e) => fail(format_args!("a submission sent ahead could not be followed by a signal ({e})")),
             };
+            if folded {
+                self.sends_at.store(fence, Ordering::Release);
+            }
             sendprep::sent(queue, fence, runs);
             let mut closed: Vec<Closed> = Vec::new();
             let mut backs: Vec<(usize, usize)> = Vec::new();
@@ -16513,6 +16609,12 @@ impl Meter {
                 r[6],
                 r[7],
             );
+        }
+        crate::submitahead::line(frames);
+        let folded = FOLDED_UPLOADS.swap(0, Ordering::Relaxed);
+        let paging = crate::paging::async_counts();
+        if folded > 0 || paging[0] > 0 {
+            tracing::info!(folded, ?paging, "graphics uploads folded, texture paging [queued, refused, views waited, queue waits]");
         }
         late_line(frames);
         #[cfg(feature = "diagnostics")]
@@ -21156,5 +21258,20 @@ mod plane_pass_slot_tests {
         assert!(error.is_some());
         drop((first, partial));
         assert_eq!(pool.available(), 256);
+    }
+}
+
+// Buffers normally decay to COMMON between executions. Restore that state
+// for exactly the destinations written in this list before folding it.
+fn finish_uploads<'a>(list: &ID3D12GraphicsCommandList, destinations: impl IntoIterator<Item=&'a ID3D12Resource>) {
+    let mut seen = std::collections::HashSet::new();
+    let transitions: Vec<_> = destinations.into_iter()
+        .filter(|r| seen.insert(r.as_raw() as usize))
+        .map(|r| transition(r, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON))
+        .collect();
+    if !transitions.is_empty() {
+        // SAFETY: all destinations were just written on this open direct list.
+        unsafe { list.ResourceBarrier(&transitions) };
+        crate::barriers::record_copy_sync(list, true);
     }
 }

@@ -1,4 +1,4 @@
-# ZonX 1.3.2 launcher
+# ZonX 1.3.3 launcher
 
 Open **Launch ZonX.exe**. The C# sources in this folder build the six-tab launcher shipped in the package. Graphics includes frame generation. Performance contains the F9 overlay editor. Advanced Graphics and F10 > Quality use the same 94 options in `data/7952987A/settings.ini`. Both keep `settings.before-advanced.ini` and `settings.ini.bak` next to the file.
 
@@ -35,7 +35,7 @@ Click a controller button, trigger, stick center or direction. For a chord, enab
 
 ## Build and test
 
-From the repository root, run `pwsh -File build/neon-launcher.ps1` on Windows. The script generates the quality options from the runtime settings and F10 layout, then embeds them with the controller images, banners, default bindings and icon. The launcher is written to `build/Launch ZonX.exe`. Build the runtime with `cargo build --locked --release -p larp --bin larp`.
+From the release root run `pwsh -File build/neon-launcher.ps1`. The build runs `build/quality-options.ps1` to generate the embedded quality catalogue from the Rust settings, English labels and F10 layout. It also embeds the controller images, five skyline banners, pc-defaults.ini and zx.ico. Run `powershell.exe -NoProfile -File build/test-neon-launcher.ps1` for render checks, save and reset tests and launch option validation in a scratch directory. The runtime builds with `pwsh -File build/runtime.ps1`. Use `pwsh -File build/test-neon.ps1` for settings, game input and overlay tests.
 
 ## Controller images
 

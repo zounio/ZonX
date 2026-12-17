@@ -1,4 +1,4 @@
-# ZonX 1.3.2 setup and save migration
+# ZonX 1.3.3 setup and save migration
 
 > **Important:** This repository (**ZonX**, `github.com/zounio/ZonX`) contains **only** the open-source `ZonX.exe` compatibility layer (`GPL-3.0-or-later`). It contains **no** game files, assets, or proprietary SDK DLLs.
 
@@ -11,10 +11,10 @@ To run the game, you need **two things**:
 2. **The full ZonX runtime folder** (which includes `configure.cmd`, `series-s.cmd`, `series-x.cmd`, `options.ini`, `bin\dlss\`, `bin\fsr\`, and `bin\shader-replace\`).
 
 > [!WARNING]
-> **Download a `ZonX-1.3.2-windows-x64.zip` release package (not "Source code (zip)")!**
+> **Download a `ZonX-1.3.3-windows-x64.zip` release package (not "Source code (zip)")!**
 > Running `ZonX.exe` outside a `ZonX\bin\` folder without `shader-replace\` will fail immediately with:
 > `Error: no replacement shaders: none of these folders exists: ...\shader-replace`
-> Download the **`ZonX-1.3.2-windows-x64.zip`** from [**Releases**](https://github.com/zounio/ZonX/releases) for a first install.
+> Download the **`ZonX-1.3.3-windows-x64.zip`** from [**Releases**](https://github.com/zounio/ZonX/releases) for a first install.
 
 Expected `ZonX\` folder layout:
 ```text

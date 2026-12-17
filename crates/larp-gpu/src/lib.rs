@@ -118,6 +118,8 @@ mod output_mode;
 pub mod pipeline;
 mod primitive;
 pub mod query;
+mod submitahead;
+mod paging;
 pub mod queue;
 mod queues;
 pub mod reflex;

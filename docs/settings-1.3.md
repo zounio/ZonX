@@ -1,6 +1,8 @@
-# ZonX 1.3.2 settings guide
+# ZonX 1.3.3 settings guide
 
 ## Launcher
+
+AMD Anti-Lag 2, NVIDIA Reflex and motion blur start off. Upscaler sharpening starts at 0%. You can change each option on the Graphics tab. Backspace restores the default for the selected option.
 
 | Tab | What you can change |
 | --- | --- |
@@ -9,7 +11,7 @@
 | Controller | Keyboard and mouse assignments for each gameplay layout, plus input and feedback options. |
 | Performance | The initial F9 view, screen position, size, opacity, frame graph and visible metrics. |
 | Advanced | Shader math, crowd and traffic density, prewarm and availability of the F10 Cheats tab. |
-| Advanced Graphics | 94 quality options shared with F10 > Quality. Changes save automatically. |
+| Advanced Graphics | 95 quality options shared with F10 > Quality. Changes save automatically. |
 
 Press **Ctrl+F** to find a setting, **Tab** to change pages and **Ctrl+Enter** to launch. Use the arrow keys to navigate, **Enter** to choose and **Backspace** to restore the default value. **Ctrl+M** lists changed settings. Use **Page Up / Page Down** to switch groups in Performance and Advanced Graphics.
 
@@ -27,6 +29,8 @@ Automatic in the launcher uses the saved F10 choice. When you change a fixed lau
 
 ### Advanced Graphics and F10 Quality
 
+For sharper car paint, set Global illumination quality to High in Lighting. In Image & HDR, turn on Full-size car paint reflections. Restart the game. Both interfaces store this as `full_size_reflections` in the `[picture]` section of `data/7952987A/settings.ini`. Default is off. This option only changes the High preset on game build 1.0.2.1.
+
 **Use at your own risk.** The 81 experimental settings can cause crashes, missing effects or poor performance. Some have no confirmed visible effect. Raising tree quality or choosing Ultra imposters can temporarily hide trees. Change one setting at a time. F10 indicates when a change needs a restart.
 
 Both menus save to `data/7952987A/settings.ini`. On first use the launcher starts with the packaged recommendations if no settings file exists. Select a group or press **Ctrl+F** to find a setting. See [Quality options by group](#quality-options-by-group) for the full list and all available values.
@@ -34,7 +38,7 @@ Both menus save to `data/7952987A/settings.ini`. On first use the launcher start
 | Action | Launcher > Advanced Graphics | F10 > Quality |
 | --- | --- | --- |
 | Reset one setting | Choose Default or press Backspace | Press Space or controller X |
-| Reset all 94 settings | Select Reset to defaults and confirm | Press F or controller Y and confirm |
+| Reset all 95 settings | Select Reset to defaults and confirm | Press F or controller Y and confirm |
 
 Reset returns the options to their game or runtime defaults. To recover the previous configuration, close the game and launcher and copy `settings.ini.bak` over `settings.ini` in the same folder. For the configuration before your first Advanced Graphics or Quality change, use `settings.before-advanced.ini`. Each new quality edit replaces the previous-change backup. The original backup stays intact.
 
@@ -170,6 +174,7 @@ Every option includes **Default**. The first two groups contain 13 picture setti
 
 | Setting | Available overrides |
 | --- | --- |
+| Full-size car paint reflections | off (default), on at High GI after restart |
 | Texture detail | full, 1 level down, 2 levels down |
 | Game render scale | 1/1, 1/2, 2/3, 3/4, 4/5, 5/6, 7/8, 9/10, 11/12, 14/15, 29/30 |
 | Temporal anti-aliasing | 0, 1, 2 |
@@ -288,7 +293,7 @@ Every option includes **Default**. The first two groups contain 13 picture setti
 | Water tessellation | low, medium, high, ultra |
 
 
-## 1.3.2 controls and troubleshooting
+## 1.3.3 controls and troubleshooting
 
 The Controller editor can export its current layouts and preview an imported INI before saving. To share the F10 keyboard and mouse options separately, export settings and choose ZonX-controls-export.ini on import. Ctrl+F12 writes a local report with logs and configuration files. Review it before sharing.
 
@@ -302,3 +307,24 @@ For startup overrides, set the environment variable before launching ZonX. Resta
 | LARP_RECORD_SIDE=0 | Disable the recording-thread priority boost to check audio crackling. |
 | LARP_PLANE_WARM=0 | Create depth pipelines on first use. |
 | LARP_D3D12_DRED=1 | Collect GPU failure details for troubleshooting. |
+
+## Temporary comparisons
+
+Set one variable to 0 in a PowerShell session and run the launcher from that session. Closing the session restores normal defaults. For example, to test the original synchronous submission path, run these two commands from the ZonX folder.
+
+```powershell
+$env:LARP_SUBMIT_AHEAD = '0'
+& '.\Launch ZonX.exe'
+```
+
+| Variable | Effect of 0 |
+| --- | --- |
+| LARP_SUBMIT_AHEAD | Prepare queue submissions on the calling thread |
+| LARP_FOLD_SENDS | Submit preparatory uploads separately |
+| LARP_ASYNC_RESIDENT | Create read-only textures resident |
+| LARP_AMD_SKIP_LENS_PREPASS | Draw the original AMD lamp prepass |
+| LARP_AMD_PLAIN_BRANCHES | Keep the original shader branch form |
+| LARP_GI_REFLECT_FIX | Restore the previous temporal reflection shader rules |
+| LARP_CULL_FIRST | Disable waits specific to the culling chain |
+
+Leave LARP_GI_REFLECT_FIX enabled when using full-size reflections. Changing shader translation options may trigger a rebuild.

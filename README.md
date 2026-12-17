@@ -1,16 +1,16 @@
-# ZonX 1.3.2 by zounio
+# ZonX 1.3.3 by zounio
 
 ZonX runs an Xbox Series (GDK, x64) title natively on Windows. The game's own x64 code executes directly on the host CPU. ZonX supplies the console's system APIs and translates its D3D12.X graphics to standard D3D12, all in Rust. You provide your own copy of the game.
 
 **This repository contains no game files, code or assets.** It is not affiliated with or endorsed by the game's developer or publisher.
 
-**New in 1.3.2** — Share controller profiles, adjust graphics in the launcher or F10, and press Ctrl+F12 to save a local diagnostic report. See the [release notes](docs/releases.md) and [F10 settings guide](docs/settings-1.3.md).
+**ZonX** lets controller players use the mouse and keyboard in F10. Startup progress shows pipeline compilation and cache loading in the same style as the performance HUD. See the [F10 settings guide](docs/settings-1.3.md).
 
 ## What it can do
 
 **Rendering**
 - D3D12.X to host D3D12 translation, with an Xbox-to-host shader translator and a pipeline/shader cache.
-- Shader and pipeline prewarm before launch, with background preparation of depth pipelines.
+- Shader and pipeline prewarm before each launch, so first-time compilation does not cause in-game stutter.
 - AMD FSR 4.1.2 upscaling (3.1.6 fallback), with automatic reactive-mask generation.
 - Frame generation: FSR 2x, and MVFG up to 6x where available.
 - XeSS 2.0.2, and DLSS where an NGX runtime is present.
@@ -37,6 +37,39 @@ ZonX runs an Xbox Series (GDK, x64) title natively on Windows. The game's own x6
 - Per-frame logging of any frame slower than 40 ms, plus a stats line every 5 s.
 - Every setting is available as a `LARP_*` environment variable (see [docs/environment-variables.md](docs/environment-variables.md)).
 
+## Performance test: last play log
+
+The reference performance test was recorded on 11 December 2026 with an earlier build.
+
+| | |
+|---|---|
+| CPU / GPU | Ryzen 5 5600X (6C/12T) / Radeon RX 9070 (16 GB) |
+| RAM | 32 GB |
+| OS | Windows 11 (build 26300) |
+| Output | 1920×1080, borderless |
+| Upscaler | FSR 4, ultra quality |
+| Frame generation | FSR 2x |
+| Console profile | Xbox Series X |
+| Session | about 100 minutes, 1,188 five-second frame-rate samples |
+
+Results from the frame-rate lines in that log, counting only the 738 samples with 1,000 or more draws per frame (in the open world, not menus or loading):
+
+| Metric | Value |
+|---|---|
+| Average | 34.3 fps |
+| Median | 33.2 fps |
+| 5th percentile | 22.1 fps |
+| 1st percentile | 18.8 fps |
+| Minimum / maximum | 16.1 / 60.0 fps (60 is the frame cap) |
+| Average draws per frame | about 5,800 (up to about 10,900 in dense areas) |
+| Worst frame time | 62.1 ms |
+| Samples slower than 33 ms | 36% |
+| Device removals | 0 |
+
+Each sample covers one second. Read the log to see per-frame stalls, shader and pipeline counts, and the GPU and CPU timing lines.
+
+To produce a comparable run, play the same session length at the same settings and compare your `logs\play.log` against the reference above.
+
 ## Download
 
 Prebuilt Windows x64 package (no game files): [ZonX releases](https://github.com/zounio/ZonX/releases). Extract it and follow Setup from step 2.
@@ -57,7 +90,7 @@ Details: [docs/setup-and-quickstart.md](docs/setup-and-quickstart.md), [docs/con
 | `apps/` | The launcher and runtime executable |
 | `crates/` | Loader, kernel/HLE, GPU translation, shader translator, game hooks |
 | `shaders/` | Shader replacements |
-| `docs/` | Setup, settings and release notes |
+| `docs/` | Guides and the reference play log |
 | `locales/` | UI translations |
 | `third-party/` | Bundled third-party code |
 

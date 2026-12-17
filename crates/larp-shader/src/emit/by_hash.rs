@@ -91,6 +91,7 @@ pub(super) fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
         .chain(opt_in)
         .filter(|r| r.every_host || super::host_uses_wave32())
         .filter(move |r| r.len == len && r.fnv == fnv)
+        .filter(|r| switched_on(r.len, r.fnv))
 }
 
 /// `code` (a program's GFX10 code as stored) with what [`CODE`] replaces in that program on
@@ -111,6 +112,64 @@ pub fn code_key(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
         (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
     })
+}
+
+/// The reflections' temporal resolves (CS_TemporalResolve2_Opaque_FrameStatistics
+/// 71883e40620a567a and TemporalResolve1_Alpha 34992f2b65a789a5), by the length and FNV-1a of
+/// their code: their [`CODE`] rules and [`LDS_BYTES`] entries give their cache of reflection
+/// texels the room full-resolution reflections read (`global_illumination_quality` ultra), and
+/// hold only while [`gi_reflect_fix`] is on.
+pub(super) const GI_REFLECT: [(usize, u64); 2] = [(8512, 0x425f_4f8e_ab8c_7578), (9728, 0x4a91_3b36_d8c4_f41d)];
+
+/// Whether the reflections' temporal resolves get the cache their reads at full resolution
+/// need ([`GI_REFLECT`]): on unless `LARP_GI_REFLECT_FIX` is `0`, `off` or `false` (read
+/// once). Each of the two programs' cache keys takes its rules ([`rules_for`]), so the switch
+/// changes those two keys and no other.
+pub fn gi_reflect_fix() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_GI_REFLECT_FIX.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| gi_reflect_fix_asked(std::env::var("LARP_GI_REFLECT_FIX").ok().as_deref()))
+}
+
+/// A `LARP_GI_REFLECT_FIX` value: off for `0`, `off` or `false` (any case, the spaces around
+/// it left out), on for anything else or none.
+pub(super) fn gi_reflect_fix_asked(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| ["0", "off", "false"].iter().any(|off| v.trim().eq_ignore_ascii_case(off)))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's choice for [`gi_reflect_fix`], for its thread only.
+    pub(super) static TEST_GI_REFLECT_FIX: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether the rules by code of the program of `len` bytes and FNV-1a `fnv` hold: all of them
+/// but those [`gi_reflect_fix`] turns off.
+pub(super) fn switched_on(len: usize, fnv: u64) -> bool {
+    !GI_REFLECT.contains(&(len, fnv)) || gi_reflect_fix()
+}
+
+/// Group memory a program's replaced code takes beyond what its header allocates, by the same
+/// key as [`CODE`] (length and FNV-1a of the code as stored): (length, FNV-1a, bytes).
+pub(super) const LDS_BYTES: &[(usize, u64, u32)] = include!("by_hash/lds_bytes.rs");
+
+/// The group memory [`LDS_BYTES`] gives the program of `len` bytes and FNV-1a `fnv`, if it
+/// holds.
+pub(super) fn lds_rule(len: usize, fnv: u64) -> Option<u32> {
+    LDS_BYTES.iter().find(|e| e.0 == len && e.1 == fnv).map(|e| e.2).filter(|_| switched_on(len, fnv))
+}
+
+/// The group memory, in bytes, of the compute program of `code` (its GFX10 code as stored) and
+/// header `cs`: [`LDS_BYTES`]' where it names the program, else the header's.
+pub(super) fn lds_bytes(code: &[u8], cs: &crate::native::ComputeIo) -> u32 {
+    // (the FNV only of a code of a length the table has)
+    if !LDS_BYTES.iter().any(|e| e.0 == code.len()) {
+        return cs.lds_bytes();
+    }
+    lds_rule(code.len(), code_key(code)).unwrap_or_else(|| cs.lds_bytes())
 }
 
 /// What is overridden for one program. The default overrides nothing.
@@ -379,6 +438,7 @@ pub(super) struct Lowering {
     pub exchanged_adds: bool,
     /// [`BOUNDED_SCALAR_READS`].
     pub bounded_scalar_reads: bool,
+    pub shared_texture_sizes: bool,
     /// Table view containing a scalar unsigned UAV: user-data index and table dword.
     pub uint_buffer: Option<(u8, u32)>,
 }
@@ -399,6 +459,7 @@ fn lowering_of(h: u64) -> Lowering {
         ordered_views: ORDERED_VIEWS.contains(&h),
         exchanged_adds: EXCHANGED_ADDS.contains(&h),
         bounded_scalar_reads: BOUNDED_SCALAR_READS.contains(&h),
+        shared_texture_sizes: SHARED_TEXTURE_SIZES.contains(&h),
         // The shadow and raster classifiers access packed tile flags through R32_UINT
         // ([`classify_uint`] turns it off).
         uint_buffer: (classify_uint() && CLASSIFY_UINT.contains(&h)).then_some((4, 480)),
@@ -418,6 +479,7 @@ thread_local! {
             ordered_views: false,
             exchanged_adds: false,
             bounded_scalar_reads: false,
+            shared_texture_sizes: false,
             uint_buffer: None,
         }) };
 }
@@ -511,6 +573,11 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         f.bool(*every_host);
         any = true;
     }
+    if let Some(bytes) = program.and_then(|p| lds_rule(p.code.len(), code_key(&p.code))) {
+        f.u64(18);
+        f.u32(bytes);
+        any = true;
+    }
     // [`TABLE`], by the code's key
     let r = rules(&c);
     if r != Rules::default() {
@@ -542,7 +609,7 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
     if l != Lowering::default() {
         let Lowering {
             alike, halves, batch, counted, chosen_samplers, own_barriers, ordered_views, exchanged_adds,
-            bounded_scalar_reads, uint_buffer,
+            bounded_scalar_reads, shared_texture_sizes, uint_buffer,
         } = l;
         f.u64(4);
         for on in [alike, halves, batch, counted, chosen_samplers] {
@@ -564,6 +631,7 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         }
         // Only when on, so that the digest of every program the list does not name stays
         // as it was.
+        if shared_texture_sizes { f.u64(19); }
         if bounded_scalar_reads {
             f.u64(9);
         }
@@ -759,3 +827,19 @@ mod tiled_shadow_tests {
         }
     }
 }
+
+/// Programs whose texture size queries keep the texture's own heap handle on an AMD host
+/// (`Lower::size_view_handle`), as on every other host. AMD's shader compiler crashes making
+/// their pipelines when the size query takes a handle of its own, which every other program
+/// gets there; with the shared handle their pipelines are made. The four ray-traced resolves
+/// of the characters' heads (ped_standard_head and ped_standard_lod_head), each in two builds.
+const SHARED_TEXTURE_SIZES: &[u64] = &[
+    0xa1266cc7391ae0d6, // ped_standard_head:CS_RaytracingResolve_b1139868
+    0xa73284b60aa303ed, // ped_standard_head:CS_RaytracingResolve_ae7b7f3c
+    0x203f78efece5bbdf, // ped_standard_lod_head:CS_RaytracingResolve_b1139868
+    0x4e69dc8770bf27fc, // ped_standard_lod_head:CS_RaytracingResolve_ae7b7f3c
+];
+
+
+#[test]
+fn head_resolve_handles() { for &id in SHARED_TEXTURE_SIZES { assert!(lowering_of(id).shared_texture_sizes); } assert!(!lowering_of(0x3f1c61d954b46f31).shared_texture_sizes); }

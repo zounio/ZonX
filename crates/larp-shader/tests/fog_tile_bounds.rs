@@ -3,6 +3,56 @@ use larp_shader::gfx10::{self, Fields, Operand};
 
 const GUARD: &[u32] = include!("../src/emit/by_hash/fog_tile_bounds.rs");
 
+fn bounds_compares() -> [(usize, usize); 2] {
+    // Stand in for the append and early-exit paths with distinct s_endpgms.
+    let end = 0x7b4 - 0x750;
+    let mut code = vec![0xbf81_0000_u32; end / 4 + 1];
+    code[..GUARD.len()].copy_from_slice(GUARD);
+    let bytes: Vec<_> = code.into_iter().flat_map(u32::to_le_bytes).collect();
+    let ins = gfx10::decode(&bytes).unwrap();
+    assert_eq!(ins.len(), 5);
+    assert_eq!(ins[2].name(), Some("s_cbranch_execz"));
+    assert_eq!(ins[3].offset, GUARD.len() * 4);
+    assert_eq!(ins[4].offset, end);
+
+    std::array::from_fn(|i| {
+        assert_eq!(ins[i].name(), Some("v_cmpx_gt_u32"));
+        let Fields::Valu(operands) = ins[i].fields(false) else {
+            panic!("expected a vector compare");
+        };
+        let [Operand::Scalar { code, .. }, Operand::Vector { reg, .. }] = operands.src[..] else {
+            panic!("expected a scalar dimension and a vector coordinate");
+        };
+        let dimension = match code {
+            12 => 0, // width
+            13 => 1, // height
+            _ => panic!("unexpected dimension register s{code}"),
+        };
+        let coordinate = match reg {
+            0 => 0, // x
+            5 => 1, // y
+            _ => panic!("unexpected coordinate register v{reg}"),
+        };
+        (dimension, coordinate)
+    })
+}
+
+// An empty EXEC branches around the append. Partial groups fall through
+// with the surviving lanes still active.
+fn append_lanes(
+    compares: [(usize, usize); 2],
+    size: [u32; 2],
+    tiles: [[u32; 2]; 4],
+) -> Option<[bool; 4]> {
+    let mut exec = [true; 4];
+    for (dimension, coordinate) in compares {
+        for (active, tile) in exec.iter_mut().zip(tiles) {
+            *active &= size[dimension] > tile[coordinate];
+        }
+    }
+    exec.contains(&true).then_some(exec)
+}
+
 #[test]
 fn partial_fog_groups_only_reserve_visible_tiles() {
     // Isolate the guard at 0x750. One exit stands for the valid lanes'

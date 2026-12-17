@@ -1,4 +1,4 @@
-# ZonX 1.3.2 troubleshooting and exit codes
+# ZonX 1.3.3 troubleshooting and exit codes
 
 Use this guide to diagnose any startup error, exit code, or mid-game crash in seconds using `ZonX\logs\play.log` and `ZonX\data\7952987A\crashes.log`.
 
