@@ -396,6 +396,8 @@ struct State {
     resting: VecDeque<(u64, Rest)>,
     /// Copies waiting for the next submission, and their bytes.
     copies: Vec<crate::host::CopyUp>,
+    // Only the queued part of bytes can be drained. Other uploads are still being prepared.
+    queued_bytes: u64,
     bytes: u64,
     upload: Option<Upload>,
     next_id: u64,
@@ -961,10 +963,12 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
     let s = g.get_or_insert_with(State::default);
     let Some(to) = s.pieces.get(&address).filter(|p| p.id == id).and_then(|p| Some((s.buffers.get(&p.slot)?.resource.clone(), p.offset)))
     else {
-        s.bytes = s.bytes.saturating_sub(len as u64);
+        drop(g);
+        release_room(len as u64);
         return;
     };
     let (to, offset_in) = to;
+    s.queued_bytes += len as u64;
     s.copies.push(crate::host::CopyUp {
         class: crate::host::CopyClass::Pieces,
         to,
@@ -997,8 +1001,11 @@ fn wait_for_room(len: u64) {
 }
 
 fn release_room(len: u64) {
-    if let Some(s) = state().as_mut() {
-        s.bytes = s.bytes.saturating_sub(len);
+    let mut g = state();
+    if let Some(s) = g.as_mut() {
+        s.bytes -= len;
+        drop(g);
+        DRAINED.notify_all();
     }
 }
 
@@ -1015,8 +1022,7 @@ pub(crate) fn take() -> Vec<crate::host::CopyUp> {
     let settled_drop = s.settle();
     let copies = std::mem::take(&mut s.copies);
     HAS_COPIES.store(false, Ordering::Release);
-    let had = s.bytes;
-    s.bytes = 0;
+    let had = drain_queued_bytes(s);
     drop(g);
     if !settled_drop.is_empty() {
         crate::host::reap_now(0, settled_drop);
@@ -1759,4 +1765,21 @@ mod tests {
             assert_eq!(fast.by_addr, linear);
         }
     }
+}
+
+fn drain_queued_bytes(s: &mut State) -> u64 {
+    let had = std::mem::take(&mut s.queued_bytes);
+    s.bytes -= had;
+    had
+}
+
+#[test]
+fn drain_keeps_reservations_for_unfinished_uploads() {
+    let mut s = State::default();
+    s.bytes = 41;
+    s.queued_bytes = 24;
+    assert_eq!(drain_queued_bytes(&mut s), 24);
+    assert_eq!(s.bytes, 17);
+    assert_eq!(drain_queued_bytes(&mut s), 0);
+    assert_eq!(s.bytes, 17);
 }

@@ -236,6 +236,8 @@ use windows::Win32::Graphics::Direct3D12::*;
 use crate::descriptor::View;
 use crate::texevents::{Hosted, Maker, Shape};
 
+mod read_buffers;
+
 #[cfg(test)]
 mod gpu_readback;
 #[cfg(test)]
@@ -437,7 +439,9 @@ struct Buffer {
 /// request's enqueue to its end ([`Hold`]).
 struct Memory {
     at: *mut u8,
+    // Only the requested span belongs to the read, even for a larger box.
     len: usize,
+    allocation_len: usize,
 }
 
 // SAFETY: plain heap memory, written by the storage workers through their
@@ -449,8 +453,10 @@ unsafe impl Sync for Memory {}
 impl Memory {
     /// `len` zeroed bytes.
     fn zeroed(len: usize) -> Arc<Memory> {
-        let at = Box::into_raw(vec![0u8; len].into_boxed_slice()).cast::<u8>();
-        Arc::new(Memory { at, len })
+        let bytes = read_buffers::take(len).unwrap_or_else(|| vec![0u8; len].into_boxed_slice());
+        let allocation_len = bytes.len();
+        let at = Box::into_raw(bytes).cast::<u8>();
+        Arc::new(Memory { at, len, allocation_len })
     }
 
     /// The bytes, to read.
@@ -466,9 +472,33 @@ impl Memory {
 
 impl Drop for Memory {
     fn drop(&mut self) {
-        // SAFETY: the box `zeroed` made, freed only here.
-        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(self.at, self.len)) });
+        // SAFETY: only the final reference can recover the full allocation.
+        let slice = std::ptr::slice_from_raw_parts_mut(self.at, self.allocation_len);
+        read_buffers::recycle(unsafe { Box::from_raw(slice) });
     }
+}
+
+#[test]
+fn mip_storage_stays_live_until_last_hold_even_after_a_partial_write() {
+    let len = (512 << 10) + 1;
+    let memory = Memory::zeroed(len);
+    let hold = Hold { memory: memory.clone(), from: 4, len: len - 8 };
+    let weak = Arc::downgrade(&memory);
+    drop(memory);
+    // SAFETY: this test is the only user and has no outstanding writes.
+    unsafe {
+        hold.memory.at.add(hold.from).write_bytes(0xa5, hold.len);
+        let other = Memory::zeroed(len);
+        assert_ne!(other.at, hold.memory.at);
+        assert!(other.bytes().iter().all(|&b| b == 0));
+        let bytes = hold.memory.bytes();
+        assert_eq!(bytes.len(), len);
+        assert_eq!(bytes[3], 0);
+        assert!(bytes[4..len - 4].iter().all(|&b| b == 0xa5));
+        assert_eq!(bytes[len - 4], 0);
+    }
+    drop(hold);
+    assert!(weak.upgrade().is_none());
 }
 
 /// What a storage request whose destination lies in a transient buffer
@@ -1824,8 +1854,52 @@ struct Stored {
     users: u32,
     since: u64,
     bytes: u64,
+    /// Second-chance bit (from Kelvaroq `textures/mips/returns.rs`): set when
+    /// the title re-requests this texture while kept, sparing it once on eviction.
+    chance: bool,
     /// With [`kept_check`]: its pieces' hashes.
     hashes: Option<Arc<Hashes>>,
+}
+
+fn keep_returns_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = keep_returns_for(std::env::var("LARP_MIP_KEEP_RETURNS").ok().as_deref());
+        tracing::info!(
+            on,
+            "kept mip textures: re-requested textures get a second chance before eviction (LARP_MIP_KEEP_RETURNS=0 off)"
+        );
+        on
+    })
+}
+
+fn keep_returns_for(value: Option<&str>) -> bool {
+    !matches!(value.map(|v| v.trim().to_ascii_lowercase()).as_deref(), Some("0" | "off" | "false" | "no"))
+}
+
+fn spare_oldest<K>(
+    kept: &mut BTreeMap<u64, K>,
+    tick: &mut u64,
+    mut take: impl FnMut(&K, u64) -> bool,
+) -> usize {
+    let most = kept.len();
+    let mut moved = 0;
+    while moved < most {
+        let Some((&since, entry)) = kept.first_key_value() else {
+            break;
+        };
+        let next = *tick + 1;
+        if !take(entry, next) {
+            break;
+        }
+        let Some(entry) = kept.remove(&since) else {
+            break;
+        };
+        *tick = next;
+        kept.insert(next, entry);
+        moved += 1;
+    }
+    moved
 }
 
 /// Every complete mip texture on the card by its name (module comment,
@@ -1873,6 +1947,7 @@ impl Store {
             self.kept.remove(&s.since);
             KEPT_COUNT.store(self.kept.len() as u64, Relaxed);
             self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
+            s.chance = keep_returns_enabled();
             add(FROM_KEPT, 1);
         } else {
             add(FROM_SHOWN, 1);
@@ -1897,7 +1972,7 @@ impl Store {
             self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
             add(SUPERSEDED, 1);
         }
-        if let Some(old) = self.by_name.insert(name, Stored { hosted: hosted.clone(), key, users: 1, since: 0, bytes: 0, hashes }) {
+        if let Some(old) = self.by_name.insert(name, Stored { hosted: hosted.clone(), key, users: 1, since: 0, bytes: 0, chance: false, hashes }) {
             self.evicted.push(old);
         }
         true
@@ -1991,6 +2066,17 @@ impl Store {
     /// The least recently kept texture leaves the store (counted): its
     /// bytes, none with nothing kept.
     fn drop_oldest(&mut self, frame: u64) -> Option<u64> {
+        if self.limit != 0 && self.kept.len() > 1 && keep_returns_enabled() {
+            let by_name = &mut self.by_name;
+            spare_oldest(&mut self.kept, &mut self.tick, |name, since| match by_name.get_mut(name) {
+                Some(s) if s.chance => {
+                    s.chance = false;
+                    s.since = since;
+                    true
+                }
+                _ => false,
+            });
+        }
         let (_, name) = self.kept.pop_first()?;
         KEPT_COUNT.store(self.kept.len() as u64, Relaxed);
         let s = self.by_name.remove(&name)?;

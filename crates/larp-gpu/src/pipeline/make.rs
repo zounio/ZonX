@@ -3183,7 +3183,7 @@ fn heat_haze_left_out(shaders: &[Arc<Shader>]) -> bool {
         let kept = heat_haze_kept(std::env::var("LARP_HEAT_HAZE").ok().as_deref());
         tracing::info!(
             kept,
-            "pipelines: the heat-haze pass (731a39171b568298) is {} (LARP_HEAT_HAZE=1 keeps it; Darner leaves it out: shadows flickered with it running)",
+            "ZonX heat haze (731a39171b568298) is {}. ZonX skips this pass by default to prevent shadow flicker. LARP_HEAT_HAZE=1 enables it.",
             if kept { "kept" } else { "left out" }
         );
         kept
@@ -3202,7 +3202,7 @@ fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
         return Some("AMD amdxc64 breakable-glass prepass crash workaround (LARP_AMD_GLASS_PREPASS=1 keeps it)");
     }
     if heat_haze_left_out(shaders) {
-        return Some("heat-haze pass: shadows flickered with it running (from Darner; LARP_HEAT_HAZE=1 keeps it)");
+        return Some("ZonX skips the heat-haze pass to prevent shadow flicker. LARP_HEAT_HAZE=1 enables it.");
     }
     None
 }

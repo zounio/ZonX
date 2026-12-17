@@ -253,6 +253,10 @@ fn identity() -> [u8; 32] {
     }
     // the A/B switch changes what the decoder writes for BC7
     hash.update(&[u8::from(larp_formats::bcpack::old_bc7_reading())]);
+    // which decoder writes (LARP_FAST_BCPACK), and the crate's version while it does
+    if larp_formats::bcpack::fast_bcpack_on() {
+        hash.update(larp_formats::bcpack::FAST_BCPACK_VERSION.as_bytes());
+    }
     *hash.finalize().as_bytes()
 }
 

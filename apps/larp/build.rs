@@ -167,7 +167,9 @@ fn compile(
         command.arg("-DLARP_RT_COUNTS");
     }
     if let Some(define) = define {
-        command.arg(format!("-D{define}"));
+        for flag in define.split_ascii_whitespace() {
+            command.arg(format!("-D{flag}"));
+        }
     }
     let run = command
         .arg(from)
@@ -268,6 +270,10 @@ fn replacements() {
         .chain((no_vignette && uses_layout).then(|| {
             (out.join("no-vignette").join("heap-2097152"), Some(2_097_152), "-O3", Some("LARP_NO_VIGNETTE"))
         }))
+        .chain(no_vignette.then(|| (out.join("clear-edges"), Some(1_000_000), "-O3", Some("ZONX_CLEAR_EDGES"))))
+        .chain(no_vignette.then(|| (out.join("clear-edges/heap-2097152"), Some(2_097_152), "-O3", Some("ZONX_CLEAR_EDGES"))))
+        .chain(no_vignette.then(|| (out.join("clear-edges/no-vignette"), Some(1_000_000), "-O3", Some("ZONX_CLEAR_EDGES LARP_NO_VIGNETTE"))))
+        .chain(no_vignette.then(|| (out.join("clear-edges/no-vignette/heap-2097152"), Some(2_097_152), "-O3", Some("ZONX_CLEAR_EDGES LARP_NO_VIGNETTE"))))
         .collect();
         for (dir, heap_size, opt_flag, define) in variants {
             std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));

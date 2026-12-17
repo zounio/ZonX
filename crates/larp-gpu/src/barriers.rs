@@ -1743,7 +1743,10 @@ fn clear_ranges(mips: u32, slices: u32, sub: [u32; 6]) -> (std::ops::Range<u32>,
         let (mip, slice) = (sub[0] % mips, (sub[0] / mips) % slices);
         (mip..mip + 1, slice..slice + 1)
     } else {
-        (sub[0]..(sub[0] + sub[1]).min(mips), sub[2]..(sub[2] + sub[3].max(1)).min(slices))
+        (
+            sub[0]..sub[0].saturating_add(sub[1]).min(mips),
+            sub[2]..sub[2].saturating_add(sub[3].max(1)).min(slices),
+        )
     }
 }
 
@@ -2681,4 +2684,10 @@ mod scoped_copy_tests {
         assert!(!scope_cut(&mut scope, [(2, false, true)]));
         assert!(scope_cut(&mut scope, [(2, false, false)]));
     }
+}
+
+#[test]
+fn clear_ranges_saturate_before_clamping() {
+    assert_eq!(clear_ranges(4, 3, [1, u32::MAX, 1, u32::MAX, 0, 1]), (1..4, 1..3));
+    assert_eq!(clear_ranges(4, 3, [1, 2, 1, 0, 0, 1]), (1..3, 1..2));
 }

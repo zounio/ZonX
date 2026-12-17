@@ -166,9 +166,16 @@ impl Queue {
         self.entries.push_back(Waiting { slot, frame, stamp: 0 });
     }
 
-    /// Stamps newly eligible entries starting at `self.stamped` and drains all
-    /// entries whose wait is over (or that exceed `LIMIT`).
+    /// [`Self::take_ready_with`], returning early past `LIMIT` (the tests').
+    #[cfg(test)]
     fn take_ready(&mut self, frame: u64, started: u64, finished: u64) -> (ReadyBatch, u64, u64) {
+        self.take_ready_with(frame, started, finished, true)
+    }
+
+    /// Stamps newly eligible entries starting at `self.stamped` and drains all
+    /// entries whose wait is over (or that exceed `LIMIT`, when `allow_early`:
+    /// [`early_allowed`]).
+    fn take_ready_with(&mut self, frame: u64, started: u64, finished: u64, allow_early: bool) -> (ReadyBatch, u64, u64) {
         if self.entries.is_empty() {
             return (ReadyBatch::empty(), 0, 0);
         }
@@ -185,7 +192,7 @@ impl Queue {
         let mut early = 0u64;
         let mut waited_frames = 0u64;
         while let Some(w) = self.entries.front() {
-            let over = self.entries.len() > LIMIT;
+            let over = allow_early && self.entries.len() > LIMIT;
             if !over && (w.stamp == 0 || finished < w.stamp) {
                 break;
             }
@@ -203,6 +210,27 @@ impl Queue {
 }
 
 static QUEUE: Mutex<Queue> = Mutex::new(Queue::new());
+
+/// Whether slots past [`LIMIT`] waiting go back to the title's pool before
+/// their lists have finished. Not on AMD (jaxe v2026.12.15.2, from
+/// SovietBearz0r): a slot handed out again while the GPU can still read it
+/// hung a Radeon in a mesh-culling compute pass (a driver reset). The queue
+/// then grows past `LIMIT` until the card catches up; the title's pool holds
+/// 327,680. `LARP_SLOT_EARLY=1` returns them early on any card, `=0` on none.
+/// Read once.
+fn early_allowed() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let asked = std::env::var("LARP_SLOT_EARLY").ok();
+        let on = match asked.as_deref().map(|v| v.trim().to_ascii_lowercase()) {
+            Some(v) if matches!(v.as_str(), "1" | "on" | "true" | "yes") => true,
+            Some(v) if matches!(v.as_str(), "0" | "off" | "false" | "no") => false,
+            _ => !larp_shader::emit::host_is_amd(),
+        };
+        tracing::info!(on, "freed view slots: returned before their lists finish past {LIMIT} waiting (LARP_SLOT_EARLY)");
+        on
+    })
+}
 /// Lock-free mirror of `!QUEUE.entries.is_empty()` so [`send`] skips locking
 /// `QUEUE` when idle.
 static HAS_WAITING: AtomicBool = AtomicBool::new(false);
@@ -267,7 +295,7 @@ pub fn defer(slot: u64) {
         MOST.fetch_max(q.entries.len() as u64, Relaxed);
         let out = if push != 0 {
             let (started, finished) = (crate::host::started(), crate::host::finished());
-            q.take_ready(frame, started, finished)
+            q.take_ready_with(frame, started, finished, early_allowed())
         } else {
             (ReadyBatch::empty(), 0, 0)
         };
@@ -296,7 +324,7 @@ pub(crate) fn send() {
         }
         let frame = crate::frame::current();
         let (started, finished) = (crate::host::started(), crate::host::finished());
-        let out = q.take_ready(frame, started, finished);
+        let out = q.take_ready_with(frame, started, finished, early_allowed());
         if q.entries.is_empty() {
             HAS_WAITING.store(false, Release);
         }
@@ -437,6 +465,24 @@ pub(crate) fn line(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guarded_queue_waits_past_limit_until_the_fence_is_done() {
+        let mut queue = Queue::new();
+        for n in 0..=LIMIT {
+            queue.push(n as u64, 1);
+        }
+        let (ready, early, _) = queue.take_ready_with(1, 5, 4, false);
+        assert!(ready.is_empty());
+        assert_eq!(early, 0);
+        let (ready, early, _) = queue.take_ready_with(1 + FRAMES, 5, 4, false);
+        assert!(ready.is_empty());
+        assert_eq!(early, 0);
+        let (ready, early, _) = queue.take_ready_with(2 + FRAMES, 6, 5, false);
+        assert_eq!(early, 0);
+        assert_eq!(ready.len(), LIMIT + 1);
+        assert!(queue.entries.is_empty());
+    }
 
     fn clear_ready_scratch() {
         READY_SCRATCH.with(|scratch| drop(std::mem::take(&mut *scratch.borrow_mut())));

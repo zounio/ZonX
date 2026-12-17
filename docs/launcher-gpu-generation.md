@@ -1,6 +1,6 @@
 # Launcher: AMD GPU generation choice (for the launcher's author)
 
-The exe (ZonX 1.0.3+v070perf+firstlane and later) reads two switches. A launcher only has to get them into
+The exe reads two switches. A launcher only has to get them into
 ZonX.exe's environment. `bin\launch.ps1` removes every `LARP_*` variable it inherits, so set them
 there, after that line, from `options.ini`. Prewarm goes through `launch.ps1 -Prewarm`, so it gets
 the same values and the shader cache matches.

@@ -1265,6 +1265,9 @@ fn launcher_choice(opt: &super::Opt) -> Option<(&'static str, String)> {
     let choice = &opt.def.choices[pick];
     let (key, value) = match opt.def.key {
         "frame_rate" => ("FRAME_RATE", choice.text.to_owned()),
+        // Automatic follows settings.ini. Only write back an explicit launcher choice.
+        "frame_generation" if opt.launch.is_some() => ("FRAME_GENERATION", choice.text.to_owned()),
+        "frame_generator" if opt.launch.is_some() => ("FRAME_GENERATOR", choice.text.to_owned()),
         "upscaler" => ("UPSCALER", choice.text.to_owned()),
         "upscaler_mode" => ("UPSCALER_SCALE", choice.text.to_owned()),
         "upscaler_sharpening" => ("SHARPENING", choice.value.to_string()),
@@ -1301,6 +1304,28 @@ fn sync_launcher(s: &mut State, indices: impl Iterator<Item=usize>) {
     }
 }
 
+// Both menus keep the original quality configuration and the most recent
+// pre-edit copy. A whole page reset goes through this function only once.
+fn save_choices(s: &mut State, quality: bool) -> std::io::Result<()> {
+    let result = (|| -> std::io::Result<()> {
+        if quality && s.path.try_exists()? {
+            let original = s.path.with_file_name("settings.before-advanced.ini");
+            let previous = s.path.with_file_name("settings.ini.bak");
+            let tmp = s.path.with_file_name("settings.ini.bak.tmp");
+            std::fs::copy(&s.path, &tmp)?;
+            if !original.try_exists()? {
+                std::fs::copy(&tmp, &original)?;
+            }
+            std::fs::rename(tmp, previous)?;
+        }
+        save(&s.path, &s.file.text())
+    })();
+    if let Err(e) = &result {
+        s.menu.note = Some(format!("Settings could not be saved ({e})"));
+    }
+    result
+}
+
 /// Applies a batch of option changes, writes the settings file once, and
 /// forwards every live/queued update identically to [`change`]. Returns how
 /// many options changed.
@@ -1323,7 +1348,8 @@ pub(super) fn change_many(s: &mut State, changes: &[(usize, Pick)]) -> usize {
     let saved = if !kept {
         "for this session, not saved".to_owned()
     } else {
-        match save(&s.path, &s.file.text()) {
+        let quality = changes.iter().any(|&(i, _)| super::look::quality_key(s.opts[i].def));
+        match save_choices(s, quality) {
             Ok(()) => format!("written to {}", s.path.display()),
             Err(e) => format!("not written to {} ({e})", s.path.display()),
         }
@@ -1344,7 +1370,7 @@ pub(super) fn change(s: &mut State, o: usize, to: Pick) {
     let (was, def) = (opt.text(opt.wanted), opt.def);
     let when = stage_opt_change(opt, &mut s.file, s.live, to);
     let saved = if def.target.kept() {
-        match save(&s.path, &s.file.text()) {
+        match save_choices(s, super::look::quality_key(def)) {
             Ok(()) => format!("written to {}", s.path.display()),
             Err(e) => format!("not written to {} ({e})", s.path.display()),
         }
@@ -1946,6 +1972,27 @@ mod tests {
     }
 
     #[test]
+    fn frame_generation_follows_f10_and_preserves_automatic() {
+        for (key, initial, next, value) in [
+            ("frame_generation", 0., 2, "3x"),
+            ("frame_generator", 2., 4, "xess"),
+        ] {
+            let def = larp_game::settings::SETTINGS.iter().find(|d| d.key == key).unwrap();
+            let mut opt = super::super::Opt { def, wanted: Some(next), running: None, queued: None,
+                title: None, launch: None, env: None };
+            assert_eq!(launcher_choice(&opt), None);
+            opt.env = Some((initial.to_string(), initial));
+            opt.allow_live_override(false);
+            assert!(opt.env.is_none());
+            assert_eq!(opt.written(), Some(initial));
+            opt.wanted = Some(next);
+            let (name, text) = launcher_choice(&opt).unwrap();
+            assert_eq!(name, key.to_uppercase());
+            assert_eq!(text, value);
+        }
+    }
+
+    #[test]
     fn launcher_autosave_preserves_other_choices() {
         let path = std::env::temp_dir().join(format!("zonx-options-{}.ini", std::process::id()));
         std::fs::write(&path, "CONTROLS=pad\nUPSCALER=FSR\nSHARPENING=0.1\n").unwrap();
@@ -2023,8 +2070,12 @@ mod tests {
         let water_low = super::super::parse(s.opts[water_idx].def, "low").unwrap();
 
         assert_eq!(change_many(&mut s, &[(lod_idx, None), (water_idx, None)]), 0);
+        let initial = std::fs::read(&s.path).unwrap();
         assert_eq!(change_many(&mut s, &[(lod_idx, lod_half), (water_idx, water_low)]), 2);
+        let previous = std::fs::read(&s.path).unwrap();
         assert_eq!(change_many(&mut s, &[(lod_idx, lod_half), (water_idx, None)]), 1);
+        assert_eq!(std::fs::read(dir.join("settings.before-advanced.ini")).unwrap(), initial);
+        assert_eq!(std::fs::read(dir.join("settings.ini.bak")).unwrap(), previous);
 
         let disk = std::fs::read_to_string(&s.path).unwrap();
         assert!(disk.contains("object_detail_distance = 0.5"));

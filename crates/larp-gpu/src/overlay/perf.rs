@@ -246,9 +246,8 @@ mod sampler {
     /// translated label needs more. The graph has a bar for each three
     /// pixels of the width before scaling ([`graph`] frames).
     const COLUMNS: u16 = 30;
-    /// The frames the graph has bars for at a panel `columns` wide.
-    fn graph(columns: u16) -> usize {
-        usize::from(columns) * 4
+    fn graph(_columns: u16) -> usize {
+        super::super::panels::graph().frames
     }
     /// How often the panel is made anew.
     const REFRESH: Duration = Duration::from_millis(250);
@@ -760,7 +759,7 @@ mod sampler {
             // frame time; after the rate, in brackets, what the swap chain
             // was given while frame generation runs.
             let (mut n, mut sum) = (0u32, 0.0f32);
-            for &ms in self.times.iter().rev() {
+            for &ms in self.minute.iter().rev() {
                 if sum >= RATE_OVER_MS {
                     break;
                 }
@@ -844,23 +843,24 @@ mod sampler {
                 let mid = self.times_scratch.len() / 2;
                 *self.times_scratch.select_nth_unstable_by(mid, f32::total_cmp).1
             };
+            let config = super::super::panels::graph();
             let top = longest.max(1000.0 / 30.0);
             let mut hitches = 0;
             let bars = self
                 .times
                 .iter()
                 .map(|&ms| {
-                    let tone = if ms > 1.5 * median {
+                    let tone = if ms > config.threshold {
                         hitches += 1;
-                        Tone::Rgb([255, 208, 140])
+                        Tone::Rgb(config.spike)
                     } else {
-                        Tone::Rgb([149, 207, 255])
+                        Tone::Rgb(config.ink)
                     };
                     ((ms / top * 255.0).clamp(0.0, 255.0) as u8, tone)
                 })
                 .collect();
             rows.push(Row {
-                band: Band::Bars(bars, ((1000.0 / 60.0) / top * 255.0).round() as u8),
+                band: Band::Bars(bars, if config.target == 0 {0} else {((1000. / config.target as f32) / top * 255.).round() as u8}),
                 spans: Vec::new(),
             });
             if median > 0.0 {
@@ -882,6 +882,13 @@ mod sampler {
             // The card's last second, from the frame line.
             let [busy, copied] =
                 [&BUSY, &COPIED].map(|v| f32::from_bits(v.load(Ordering::Relaxed)));
+            // Use raw samples for the compact summary, independently of diagnostics.
+            if busy.is_finite() {
+                rows.push(line("GPU load", format!("{busy:.0}%"), Tone::Value));
+            }
+            if let Some(g) = groups {
+                rows.push(line("VRAM usage", format!("{:.1} / {:.1} GB", gb(g[0][1]), gb(g[0][0])), Tone::Value));
+            }
             // What limits the frame rate, and the process's processor load.
             {
                 let vram = groups;
@@ -1023,7 +1030,7 @@ mod sampler {
     fn graph_counts_same_hitches_it_highlights_and_reuses_history_storage() {
         let now = Instant::now();
         let mut times = VecDeque::from(vec![16.0; graph(COLUMNS)]);
-        times[1] = 24.0; // At the threshold is not a hitch.
+        times[1] = 20.0; // At the threshold is not a hitch.
         times[25] = 25.0;
         times[65] = 36.0;
         let mut sampler = Sampler {
@@ -1039,8 +1046,8 @@ mod sampler {
             Band::Bars(bars, _) => Some(bars),
             _ => None,
         }).unwrap();
-        assert_eq!(bars.iter().filter(|(_, t)| matches!(t, Tone::Rgb([255, 208, 140]))).count(), 2);
-        assert!(panel.rows.iter().any(|r| r.spans.iter().any(|s| s.text == "2 / 120 frames")));
+        assert_eq!(bars.iter().filter(|(_, t)| matches!(t, Tone::Rgb([255, 70, 175]))).count(), 2);
+        assert!(panel.rows.iter().any(|r| r.spans.iter().any(|s| s.text == format!("2 / {} frames", graph(COLUMNS)))));
         let _ = sampler.panel(now + REFRESH);
         assert_eq!(sampler.lows_scratch.capacity(), capacity);
         if let Some(path) = std::env::var_os("LARP_PERF_SHOT") {

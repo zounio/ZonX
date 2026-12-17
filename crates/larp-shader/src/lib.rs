@@ -58,6 +58,7 @@ pub const SOURCE_FILES: &str = env!("LARP_SHADER_SOURCE_FILES");
 /// what a kept translation was made with.
 pub const SWITCHES: &[&str] = &[
     "LARP_BVH_FENCES",
+    "LARP_CMP_SAMPLER_FIX",
     "LARP_COHERENT_VIEWS",
     "LARP_DEFER_DISCARDS",
     "LARP_F16_NATIVE",

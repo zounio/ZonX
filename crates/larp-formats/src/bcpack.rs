@@ -264,6 +264,9 @@ pub struct Tables {
     bc5: Vec<Bc5Entry>,
     bc6: Vec<(Bc6Ep, Bc6Ix)>,
     bc7: Vec<(Bc7Ep, Bc7Ix)>,
+    /// The fast-bcpack crate's tables of the same file, when it decodes
+    /// ([`fast_bcpack_on`]).
+    fast: Option<Box<fast_bcpack::Tables>>,
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -562,7 +565,13 @@ impl Tables {
             })
             .collect();
 
+        // (The old BC7 reading is the in-tree decoder's alone.)
+        let fast = (fast_bcpack_on() && !old_bc7)
+            .then(|| fast_bcpack::Tables::parse(bytes).ok())
+            .flatten()
+            .map(Box::new);
         Ok(Tables {
+            fast,
             models,
             rank1_quad,
             rank3a_pair,
@@ -593,6 +602,33 @@ pub fn old_bc7_reading() -> bool {
 /// states and nonzero tails are errors. On error, earlier strips may already
 /// have been written to `dst`.
 pub fn decode(bc: u8, src: &[u8], dst: &mut [u8], tables: &Tables) -> Result<(), Error> {
+    // fast-bcpack first (upstream #3784: about 4.5x faster, and it decodes
+    // the BC1/BC4 streams of #1855 this decoder refuses). It leaves `dst`
+    // untouched when it refuses a stream, so this decoder then has its try.
+    if let Some(fast) = &tables.fast
+        && fast_bcpack::decode(bc, src, dst, fast).is_ok()
+    {
+        return Ok(());
+    }
+    decode_in_tree(bc, src, dst, tables)
+}
+
+/// `LARP_FAST_BCPACK=0` (or `off`, `false`, `no`): BCPack is decoded by the
+/// in-tree decoder only, as before. Default on. Read once.
+pub fn fast_bcpack_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !std::env::var("LARP_FAST_BCPACK")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+    })
+}
+
+/// The fast-bcpack crate's version, part of the decoded-result store's
+/// identity while it decodes.
+pub const FAST_BCPACK_VERSION: &str = fast_bcpack::VERSION;
+
+/// [`decode`] by the in-tree decoder alone.
+pub fn decode_in_tree(bc: u8, src: &[u8], dst: &mut [u8], tables: &Tables) -> Result<(), Error> {
     let block = match bc {
         1 | 4 => 8,
         3 | 5 | 6 | 7 => 16,
@@ -3705,5 +3741,39 @@ mod tests {
         let mut no_tiling = tables();
         no_tiling[0] = 1;
         assert!(Tables::parse(&no_tiling).is_err());
+    }
+}
+
+/// fast-bcpack beside the in-tree decoder (upstream #3784, `LARP_FAST_BCPACK`).
+#[cfg(test)]
+mod fast_tests {
+    use super::*;
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    const BC1: &str = "101010101010101003030303030303030101204020204020010104100404100400000000000000000202051105051105101010100303030301010101010101010000000002020202";
+    const BC4: &str = "101010101010101003030303030303030101010140404040010101011010101000000000000000000202020211111111101010100303030340404040101010100000000011111111";
+
+    #[test]
+    fn the_builtin_tables_load_for_both_decoders() {
+        let tables = Tables::builtin().unwrap();
+        assert_eq!(tables.fast.is_some(), fast_bcpack_on());
+    }
+
+    /// #1855's streams (expected blocks are GDK `BCPackDecompress` output):
+    /// fast-bcpack decodes them; the in-tree decoder alone refuses them.
+    #[test]
+    fn decodes_the_bc1_and_bc4_streams_of_issue_1855() {
+        let tables = Tables::builtin().unwrap();
+        if tables.fast.is_none() {
+            return;
+        }
+        for (bc, packed, expected) in [(1, BC1, "00000000aaaaaaaa"), (4, BC4, "8080499224499224")] {
+            let mut out = [0; 8];
+            decode(bc, &unhex(packed), &mut out, &tables).unwrap();
+            assert_eq!(out.to_vec(), unhex(expected), "BC{bc}");
+        }
     }
 }

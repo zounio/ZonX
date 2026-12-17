@@ -166,6 +166,7 @@ struct File {
     wide: Option<Box<File>>,
     /// Sidecar `-Od` build for drivers whose compiler OOMs on the `-O3` binary.
     od: Option<Box<File>>,
+    clear_edges: Option<Box<File>>,
 }
 
 /// The usable files of the folder, or why the folder was not read.
@@ -228,7 +229,8 @@ fn folder_identity(dir: &Path) -> [u8; 32] {
         hash.update(bytes);
     };
     part(dir.as_os_str().as_encoded_bytes());
-    for sub in ["", "heap-2097152", "nvidia-od", "nvidia-od/heap-2097152", "no-vignette", "no-vignette/heap-2097152"] {
+    for sub in ["", "heap-2097152", "nvidia-od", "nvidia-od/heap-2097152", "no-vignette", "no-vignette/heap-2097152",
+        "clear-edges", "clear-edges/heap-2097152", "clear-edges/no-vignette", "clear-edges/no-vignette/heap-2097152"] {
         let at = if sub.is_empty() { dir.to_path_buf() } else { dir.join(sub) };
         let Ok(entries) = std::fs::read_dir(&at) else {
             part(format!("{sub}: none").as_bytes());
@@ -288,7 +290,11 @@ fn needs_wide_lighting_variant(hash: &str) -> bool {
 fn entry(hash: &str, stage: &str) -> Option<&'static File> {
     let stage = STAGES.iter().find(|s| s.0 == stage)?.0;
     let hash = ReplacementHash::parse(hash)?;
-    files().get(&(hash, stage))
+    let base = files().get(&(hash, stage))?;
+    if let Some(clear) = base.clear_edges.as_deref() && crate::shader_cache::clear_edges() {
+        return Some(clear);
+    }
+    Some(base)
 }
 
 /// The build of a replacement for the host's view heap. Every 1M-slot build
@@ -618,6 +624,14 @@ fn attach_variants(dir: &Path, files: &mut HashMap<(String, &'static str), File>
             tracing::info!(file = %fname.to_string_lossy(), "shader replacements: the final pass without its vignette (LARP_VIGNETTE=off)");
             *file = nv;
         }
+        // The folder opens before F10 settings load. Resolve the choice in entry().
+        if fname == "7c649c422f6208e4.pixel.dxil" {
+            let path = dir.join(if vignette_off() { "clear-edges/no-vignette" } else { "clear-edges" });
+            if let Some(mut clear) = load_variant(&path.join(&fname), file, "clear edges", refused) {
+                clear.wide = load_variant(&path.join("heap-2097152").join(&fname), file, "clear edges wide", refused).map(Box::new);
+                file.clear_edges = Some(Box::new(clear));
+            }
+        }
     }
 }
 
@@ -799,8 +813,21 @@ fn read_interface(path: &Path) -> Result<Interface, String> {
     Ok(f)
 }
 
-/// A file of the folder: its key (hash, stage) and contents, or why it is
-/// refused.
+/// Packaged bytecode must match its digest. Only custom sets allow in-memory repair.
+fn check_digest(bytes: &mut [u8], bundled: bool) -> Result<bool, String> {
+    let digest = larp_shader::emit::container_digest(bytes);
+    let stored = bytes.get_mut(4..20).ok_or("missing DXIL digest")?;
+    if stored == digest {
+        return Ok(false);
+    }
+    if bundled {
+        return Err("invalid DXIL digest, restore shader-replace from the matching release".to_owned());
+    }
+    stored.copy_from_slice(&digest);
+    Ok(true)
+}
+
+/// Read and validate a replacement before the first dispatch.
 fn load(path: &Path) -> Result<((String, &'static str), File), String> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     let Some((hash, stage, kind)) = key(name, ".dxil") else {
@@ -822,11 +849,8 @@ fn load(path: &Path) -> Result<((String, &'static str), File), String> {
         return Err("it has a root signature of its own (RTS0); the host's is made from the translation".to_owned());
     }
     let bindings = bindings(&c)?;
-    let digest = larp_shader::emit::container_digest(&bytes);
-    let digest_set = bytes[4..20] != digest;
-    if digest_set {
-        bytes[4..20].copy_from_slice(&digest);
-    }
+    let bundled = std::env::var_os("LARP_SHADER_REPLACE").as_deref().and_then(named_folder).is_none();
+    let digest_set = check_digest(&mut bytes, bundled)?;
     let file = File {
         path: path.to_owned(),
         bytes,
@@ -837,6 +861,7 @@ fn load(path: &Path) -> Result<((String, &'static str), File), String> {
         interface: None,
         wide: None,
         od: None,
+        clear_edges: None,
     };
     Ok(((hash, stage), file))
 }
@@ -847,6 +872,10 @@ fn load(path: &Path) -> Result<((String, &'static str), File), String> {
 /// version 1 (24-byte records) then the resource kind and flags).
 fn bindings(c: &Container) -> Result<Vec<Binding>, String> {
     let psv = c.part(FourCC::PSV0).ok_or("no PSV0 part: its bindings cannot be checked")?.data;
+    psv_bindings(psv)
+}
+
+fn psv_bindings(psv: &[u8]) -> Result<Vec<Binding>, String> {
     let word = |at: usize| {
         psv.get(at..at + 4)
             .map(|b| u32::from_le_bytes(b.try_into().expect("4 bytes")))
@@ -860,6 +889,10 @@ fn bindings(c: &Container) -> Result<Vec<Binding>, String> {
     let stride = word(8 + info)? as usize;
     if stride < 16 {
         return Err(format!("PSV0 resource records of {stride} bytes"));
+    }
+    // The last record must include even the fields the host does not read.
+    if count > psv.len().saturating_sub(12 + info) / stride {
+        return Err("PSV0 resource table extends past the part".to_owned());
     }
     (0..count)
         .map(|i| {
@@ -1528,5 +1561,57 @@ mod env_tests {
         assert_eq!(named_folder(OsStr::new(r"D:\larp\shader-replace")), Some(PathBuf::from(r"D:\larp\shader-replace")));
         // Only spaces: as if unset, the default folders are looked for.
         assert_eq!(named_folder(OsStr::new("  ")), None);
+    }
+}
+
+#[cfg(test)]
+mod stability_tests {
+    #[test]
+    fn corrupt_bundled_shader_is_rejected_without_rewriting_its_digest() {
+        let mut bytes = [0u8; 32];
+        let digest = larp_shader::emit::container_digest(&bytes);
+        bytes[4..20].copy_from_slice(&digest);
+        assert_eq!(super::check_digest(&mut bytes, true), Ok(false));
+        bytes[31] ^= 1;
+        assert!(super::check_digest(&mut bytes, true).is_err());
+        assert_eq!(&bytes[4..20], &digest);
+        assert_eq!(super::check_digest(&mut bytes, false), Ok(true));
+        assert_eq!(super::check_digest(&mut bytes, true), Ok(false));
+    }
+
+    #[test]
+    fn psv_requires_the_entire_declared_record_including_flags() {
+        let mut bytes = [0u8; 36];
+        bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&24u32.to_le_bytes());
+        assert_eq!(super::psv_bindings(&bytes).unwrap().len(), 1);
+        assert!(super::psv_bindings(&bytes[..35]).is_err());
+        bytes[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(super::psv_bindings(&bytes).is_err());
+    }
+}
+
+#[cfg(test)]
+mod packaged_stability_tests {
+    use super::*;
+    #[test]
+    fn bundled_files_have_matching_digests_and_resource_tables() {
+        let Some(dir) = std::env::var_os("ZONX_TEST_SHADER_DIR") else { return };
+        let mut dirs = vec![PathBuf::from(dir)];
+        let mut checked = 0;
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "dxil") {
+                    let mut data = std::fs::read(&path).unwrap();
+                    assert_eq!(check_digest(&mut data, true), Ok(false), "{}", path.display());
+                    if let Err(e) = load(&path) { panic!("{}: {e}", path.display()); }
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 168);
     }
 }

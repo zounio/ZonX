@@ -68,8 +68,9 @@ pub(crate) fn writes(state: u32) -> bool {
 }
 
 /// A copy into a texture's readback buffer recorded behind a submission,
-/// sent in that frame: counted once the submission has run ([`ran`]).
-pub(crate) struct Back(Arc<buffers::Kept>, u64);
+/// sent in that frame, with its source texture: both live until the
+/// submission has run, and it is counted then ([`ran`]).
+pub(crate) struct Back(Arc<buffers::Kept>, Arc<crate::resource::HostTexture>, u64);
 
 /// Whether an `Arc` in `items[index]` is the first occurrence of that allocation.
 fn first_pointer<T>(items: &[T], index: usize, pointer: impl Fn(&T) -> usize) -> bool {
@@ -293,7 +294,10 @@ pub(crate) fn behind(
     readbacks::recorded(last, buffer_copies, frame);
     buffers::sent(&kept, frame);
     if !kept.is_empty() {
-        last.defer_texture_backs(kept.into_iter().map(|(k, _)| Back(k, frame)).collect());
+        // Each copy holds its source texture with its buffer until the
+        // submission has run (upstream #6889): a title texture released
+        // meanwhile is not retired under the copy reading it.
+        last.defer_texture_backs(kept.into_iter().map(|(k, copy)| Back(k, copy, frame)).collect());
     }
     Some(Behind { list, sources: scope })
 }
@@ -301,7 +305,7 @@ pub(crate) fn behind(
 /// The copies into textures' readback buffers of a submission that has
 /// run: counted (`buffers::ran`); nothing else is done with them.
 pub(crate) fn ran(backs: Vec<Back>) {
-    for Back(k, sent) in backs {
+    for Back(k, _source, sent) in backs {
         buffers::ran(&k, sent);
     }
 }

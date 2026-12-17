@@ -1,4 +1,4 @@
-# Troubleshooting, Exit Codes & Crash Address Self-Diagnosis
+# ZonX 1.3.2 troubleshooting and exit codes
 
 Use this guide to diagnose any startup error, exit code, or mid-game crash in seconds using `ZonX\logs\play.log` and `ZonX\data\7952987A\crashes.log`.
 
@@ -133,10 +133,10 @@ Match the **`+0x...`** offset after `dll` to the table below:
   - Known quirk when stretching a `3840x2160` Series X swapchain via `Alt+Enter` on certain `2560x1440` displays (opening the pause menu temporarily restores it).
   - **Workaround:** Play in the normal window (Windows DWM scales it cleanly without white-out), use a third-party borderless window utility (e.g. Borderless Gaming), or run `series-s.cmd`.
 - **Missing Voices / Audio During Phone Calls:**
-  - **Fixed in [`v2026.12.05-enhanced-v5`](https://github.com/larpcity/larp/releases/latest)+** — ported full `DECODE_CONVERT_OPUS` and `CONVERT_PCM` sample-rate conversion (`xapu.dll`) along with XMA2 overlap-buffer carry/resume (`acphal.dll` / `larp-formats`). Replace `ZonX\bin\ZonX.exe` with the latest release.
+  - ZonX includes sample-rate conversion for `DECODE_CONVERT_OPUS` and `CONVERT_PCM` and preserves the XMA2 overlap buffer. Check the build recorded in `logs\play.log` against your [ZonX release](https://github.com/zounio/ZonX/releases).
   - *(Note: if the caller icon or subtitles shimmer/flicker while FSR Frame Generation is enabled, try toggling **Frame Generation: Off** in `F10`.)*
 - **Antivirus warning for a ZonX download**
-  - Leave the file unopened and keep protection enabled. Compare its SHA-256 with the [release notes](https://github.com/zounio/ZonX/releases/tag/v1.2). A matching hash identifies the file. It cannot establish safety. When reporting a warning, include the file name, SHA-256, security product and detection name. You can also review the source and build with `cargo build --release -p larp`.
+  - Leave the file unopened and keep protection enabled. Compare its SHA-256 with the [release notes](https://github.com/zounio/ZonX/releases). A matching hash identifies the file. It cannot establish safety. When reporting a warning, include the file name, SHA-256, security product and detection name. You can also review the source and build with `cargo build --release -p larp`.
 - **GTX 10-Series (Pascal, e.g., GTX 1080 Ti) / Older GPUs Without DXR or Mesh Shaders:**
   - The game heavily uses DirectX 12 Ultimate features (Shader Model 6.6, hardware ray tracing / DXR, tiled resources). Cards without DXR / SM 6.6 (GTX 10-series, GTX 16-series) are not supported by ZonX's GPU layer. If `logs/play.log` reports `host GPU has no mesh shaders (or no shader model 6.6)`, the host cannot create the affected translated mesh-shader pipeline; missing geometry or black areas can therefore be a hardware-capability limitation, not damaged game textures. Reinstalling the game or clearing its texture cache cannot add these D3D12 features.
   - On a card with no DXR at all (tier 0.0, e.g. GTX 1650) ZonX stops when it makes its GPU device: `play.log` shows `host device: unsupported GPU`, and ZonX exits with code 78. `LARP_ALLOW_NO_RT=1` starts the title anyway, without host ray tracing; it is expected to stall or crash once 3D gameplay begins. A tier 1.0 card (e.g. GTX 1660) runs with a `host device: DXR tier 1.0` warning: host ray tracing stays off, so indirectly lit places are dark. Under Wine/Proton the tier comes from vkd3d-proton: make sure `VKD3D_CONFIG` has no `nodxr`.

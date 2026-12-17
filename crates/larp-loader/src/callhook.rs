@@ -1,6 +1,6 @@
 //! Ported from Darner (crates/darner-loader/src/callhook.rs, GPL-3.0, TrustNo1,
 //! git.gtahub.st/trustno1/Darner, release v2026.12.04.01) for the native mouse camera
-//! (`larp_hle::mousehook`). Unchanged but for this note.
+//! (`larp_hle::mousehook`). Alignment updated from OP-lite via sousanamain/larp.
 //!
 //! Small hooks in the title's code: a `call rel32` redirected to a thunk
 //! (call-site redirect), or a function entry turned into a jump to one
@@ -13,7 +13,9 @@
 //! ([`Regs`]), restores everything, runs the bytes it replaced (an entry
 //! hook's prologue; nothing for a call site) and jumps on to the original
 //! code: the title sees the same registers, flags and stack as without it.
-//! The routine runs on a 16-byte aligned stack with its shadow space.
+//! The routine runs on a 16-byte aligned stack with its shadow space, also
+//! when the hooked place is inside a function body (the thunk aligns it;
+//! OP-lite a1cc5703).
 //!
 //! A routine may replace [`Regs::ret`] (the return address of the call
 //! being made) with an [`after_stub`]: the function then returns there,
@@ -61,18 +63,28 @@ pub fn is_call_to(code: &[u8], site: usize, target: usize) -> bool {
 /// `resume`. Position independent.
 fn before_thunk(before: usize, replaced: &[u8], resume: usize) -> Vec<u8> {
     let mut c = vec![0x9C, 0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53];
-    c.extend([0x48, 0x81, 0xEC, 0x88, 0, 0, 0]); // sub rsp, 0x88
+    c.extend([0x48, 0x89, 0xE1]); // mov rcx, rsp: the saved registers
+    // The stack is aligned here, whatever it was at the hooked place: a
+    // function entry (rsp = 8 mod 16) or a place inside a function body
+    // (any). rbx (kept by the routine, a callee-saved register) holds the
+    // unaligned rsp; the flags `and` changes were saved above. Before this,
+    // a hook inside a body (rsp = 0 mod 16) called the routine misaligned,
+    // and an aligned SSE spill in it faulted (OP-lite: larp.exe+0x9e0f55).
+    c.extend([0x53]); // push rbx
+    c.extend([0x48, 0x89, 0xE3]); // mov rbx, rsp
+    c.extend([0x48, 0x83, 0xE4, 0xF0]); // and rsp, -16
+    c.extend([0x48, 0x81, 0xEC, 0x80, 0, 0, 0]); // sub rsp, 0x80 (xmm0-5 and the shadow space; rsp stays 0 mod 16 at the call)
     for x in 0..6u8 {
         c.extend([0xF3, 0x0F, 0x7F, 0x44 | x << 3, 0x24, 0x20 + 0x10 * x]); // movdqu [rsp+..], xmmN
     }
-    c.extend([0x48, 0x8D, 0x8C, 0x24, 0x88, 0, 0, 0]); // lea rcx, [rsp+0x88]: the saved registers
     c.extend([0x48, 0xB8]);
     c.extend((before as u64).to_le_bytes()); // mov rax, before
     c.extend([0xFF, 0xD0]); // call rax
     for x in 0..6u8 {
         c.extend([0xF3, 0x0F, 0x6F, 0x44 | x << 3, 0x24, 0x20 + 0x10 * x]); // movdqu xmmN, [rsp+..]
     }
-    c.extend([0x48, 0x81, 0xC4, 0x88, 0, 0, 0]); // add rsp, 0x88
+    c.extend([0x48, 0x89, 0xDC]); // mov rsp, rbx
+    c.extend([0x5B]); // pop rbx
     c.extend([0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5A, 0x59, 0x58, 0x9D]);
     c.extend(replaced);
     c.extend([0xFF, 0x25, 0, 0, 0, 0]); // jmp [rip]
@@ -340,5 +352,57 @@ mod tests {
         let back = RETURNED.lock().unwrap().clone();
         assert_eq!(back.iter().map(|b| b.0).collect::<Vec<_>>(), [42, 15]);
         assert_eq!(back[0].1, seen[0].ret);
+    }
+}
+
+/// The routine's stack alignment from both kinds of hooked place (OP-lite
+/// a1cc5703, YakovSSH, GPL-3.0-or-later).
+#[cfg(all(test, target_arch = "x86_64"))]
+mod align_tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    /// rsp mod 16 at the routine's entry, as the routine's first instruction saw it.
+    static SEEN: AtomicU64 = AtomicU64::new(99);
+    static RCX_SEEN: AtomicU64 = AtomicU64::new(0);
+
+    unsafe extern "C" fn routine(regs: *mut Regs) {
+        RCX_SEEN.store(regs as u64, Ordering::Relaxed);
+    }
+
+    /// Runs the thunk from a caller whose rsp at the hooked place is
+    /// `extra` bytes below a function entry's (0: an entry; 8: inside a
+    /// body), with a probe as the routine that records rsp mod 16 at its
+    /// entry, then the real routine. Returns what the probe saw.
+    fn run(extra: u8) -> u64 {
+        let mut probe = vec![0x48, 0x89, 0xE0, 0x83, 0xE0, 0x0F]; // mov rax,rsp; and eax,15
+        probe.extend([0x48, 0xBA]); // mov rdx, &SEEN
+        probe.extend((&SEEN as *const AtomicU64 as u64).to_le_bytes());
+        probe.extend([0x48, 0x89, 0x02]); // mov [rdx], rax
+        probe.extend([0x48, 0xB8]); // mov rax, routine
+        probe.extend((routine as *const () as usize as u64).to_le_bytes());
+        probe.extend([0xFF, 0xE0]); // jmp rax
+        let near = &SEEN as *const AtomicU64 as usize;
+        let probe_at = place(near, &probe).expect("probe");
+        let ret_at = place(near, &[0xC3]).expect("ret");
+        let thunk_at = place(near, &before_thunk(probe_at, &[], ret_at)).expect("thunk");
+        let mut caller = vec![0x48, 0x83, 0xEC, extra]; // sub rsp, extra
+        caller.extend([0x48, 0xB8]);
+        caller.extend((thunk_at as u64).to_le_bytes()); // mov rax, thunk
+        caller.extend([0xFF, 0xD0]); // call rax
+        caller.extend([0x48, 0x83, 0xC4, extra, 0xC3]); // add rsp, extra; ret
+        let caller_at = place(near, &caller).expect("caller");
+        // SAFETY: our generated code, which keeps every callee-saved register.
+        let f: extern "C" fn() = unsafe { std::mem::transmute::<usize, extern "C" fn()>(caller_at) };
+        SEEN.store(99, Ordering::Relaxed);
+        f();
+        SEEN.load(Ordering::Relaxed)
+    }
+
+    #[test]
+    fn routine_entry_is_abi_aligned_at_an_entry_and_inside_a_body() {
+        assert_eq!(run(8), 8, "function entry");
+        assert_eq!(run(0), 8, "inside a function body");
+        assert_ne!(RCX_SEEN.load(Ordering::Relaxed), 0);
     }
 }

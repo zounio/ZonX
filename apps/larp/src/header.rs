@@ -355,7 +355,7 @@ mod tests {
 
     #[test]
     fn the_build_names_its_release_line() {
-        assert_eq!(flavor("ZonX 1.2"), "Windows x64");
+        assert_eq!(flavor("ZonX 1.3.2"), "Windows x64");
         assert_eq!(flavor("v1.3.0-amd"), "AMD build");
         assert_eq!(flavor("v1.2.6-rc.2-AMD"), "AMD build");
         assert_eq!(flavor("linux-v1.3.0"), "Linux build");

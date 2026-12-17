@@ -25,6 +25,7 @@ pub fn run(
     }
     // A title that relaunched itself: the old process must be gone first.
     larp_hle::modules::lifecycle::wait_for_previous();
+    larp_gpu::on_zip_logs(crate::ziplogs::request);
     let cfg = larp_core::Config::load()?;
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = larp_loader::prepare(&original)?;
@@ -161,13 +162,11 @@ pub fn run(
         if let Some(b) = build {
             // SAFETY: the mapped title build has not started running.
             let result = unsafe {
-                match asked {
-                    // Picked once at boot and kept for the run: a screen keeps the icons it
-                    // loaded with, so switching live left screens with mixed styles.
-                    // A PlayStation pad: its symbols; an Xbox pad: the title's own; none: key caps.
-                    PromptsAsked::Auto => auto_prompt_style().map(|style| prompts::hook::install(&image, b.key_prompts, style)),
-                    PromptsAsked::Forced(style) => Some(prompts::hook::install(&image, b.key_prompts, style)),
-                    PromptsAsked::Xbox => None,
+                let mode = larp_hle::modules::gameinput::mouse::controls_mode();
+                match prompt_plan(asked, mode, || auto_prompt_style(mode)) {
+                    // Even when starting on stock Xbox icons we need the hook for the next device.
+                    PromptPlan::Live(initial) => Some(prompts::hook::install_live(&image, b.key_prompts, initial)),
+                    PromptPlan::Fixed(style) => style.map(|s| prompts::hook::install(&image, b.key_prompts, s)),
                 }
             };
             if let Some(result) = result {
@@ -750,7 +749,7 @@ mod loader_lock_tests {
 /// What `LARP_PROMPTS` asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PromptsAsked {
-    /// `auto`, and unset, empty or unknown: chosen at start.
+    /// `auto`, and unset, empty or unknown: follow the controls mode.
     Auto,
     /// `xbox`: the title's own prompts.
     Xbox,
@@ -780,13 +779,32 @@ fn prompts_asked(value: Option<&std::ffi::OsStr>) -> PromptsAsked {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum PromptPlan {
+    Live(Option<larp_game::prompts::Style>),
+    Fixed(Option<larp_game::prompts::Style>),
+}
+
+fn prompt_plan(
+    asked: PromptsAsked,
+    mode: larp_hle::modules::gameinput::mouse::ControlsMode,
+    detect: impl FnOnce() -> Option<larp_game::prompts::Style>,
+) -> PromptPlan {
+    use larp_hle::modules::gameinput::mouse::ControlsMode;
+    match asked {
+        PromptsAsked::Auto if mode == ControlsMode::Auto => PromptPlan::Live(detect()),
+        PromptsAsked::Auto => PromptPlan::Fixed(detect()),
+        PromptsAsked::Forced(style) => PromptPlan::Fixed(Some(style)),
+        PromptsAsked::Xbox => PromptPlan::Fixed(None),
+    }
+}
+
 /// The initial prompt style `LARP_PROMPTS=auto` picks: key caps when
 /// mouse & keyboard is asked for (`LARP_CONTROLS=mnk`) or no controller is
 /// connected, PlayStation symbols for a DualSense/DS4, else the stock Xbox
 /// prompts (`None`).
-fn auto_prompt_style() -> Option<larp_game::prompts::Style> {
+fn auto_prompt_style(mode: larp_hle::modules::gameinput::mouse::ControlsMode) -> Option<larp_game::prompts::Style> {
     use larp_hle::modules::gameinput::{self, mouse::ControlsMode};
-    let mode = gameinput::mouse::controls_mode();
     let style = pick_prompt_style(
         mode,
         gameinput::playstation_pad_present,
@@ -830,10 +848,26 @@ fn pick_prompt_style(
 
 #[cfg(test)]
 mod prompt_style_tests {
-    use super::{PromptsAsked, pick_prompt_style, prompts_asked};
+    use super::{PromptPlan, PromptsAsked, pick_prompt_style, prompt_plan, prompts_asked};
     use larp_game::prompts::Style;
     use larp_hle::modules::gameinput::mouse::ControlsMode;
     use std::ffi::OsStr;
+
+    #[test]
+    fn only_automatic_controls_and_prompts_follow_input_even_from_stock_xbox() {
+        for style in [None, Some(Style::KeyCaps), Some(Style::PlayStation)] {
+            for mode in [ControlsMode::Auto, ControlsMode::Mnk, ControlsMode::Pad] {
+                let plan = prompt_plan(PromptsAsked::Auto, mode, || style);
+                assert_eq!(plan, if mode == ControlsMode::Auto {
+                    PromptPlan::Live(style)
+                } else {
+                    PromptPlan::Fixed(style)
+                });
+                let forced = style.map_or(PromptsAsked::Xbox, PromptsAsked::Forced);
+                assert_eq!(prompt_plan(forced, mode, || panic!("forced prompt probed pads")), PromptPlan::Fixed(style));
+            }
+        }
+    }
 
     #[test]
     fn prompts_variable_maps_each_word_to_its_style() {

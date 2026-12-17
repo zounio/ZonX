@@ -165,7 +165,7 @@ pub mod wcdemand;
 mod writers;
 
 pub use host::{
-    alt_enter, build_name, erase_background, is_title_window, keep_borderless, on_alt_enter, on_every_report,
+    on_zip_logs, alt_enter, build_name, erase_background, is_title_window, keep_borderless, on_alt_enter, on_every_report,
     on_failure, on_frame_thread, on_report, presentation_hwnd, set_borderless, window_destroyed,
 };
 pub use output_mode::{set_default_present_cap, set_present_size};

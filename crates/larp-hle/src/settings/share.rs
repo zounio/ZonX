@@ -524,6 +524,12 @@ pub(super) fn export_path(s: &State) -> PathBuf {
 pub(super) fn export(s: &State) -> String {
     let entries = snapshot(s);
     let path = export_path(s);
+    // The existing importer accepts a subset of sections. Keep the same schema.
+    let controls = snapshot(s).into_iter().filter(|e| e.section == CONTROLS_SECTION).collect::<Vec<_>>();
+    let controls_path = path.with_file_name("ZonX-controls-export.ini");
+    if let Err(e) = save(&controls_path, &render(&controls)) {
+        return larp_core::i18n::format("share.export_failed", &[&e]);
+    }
     match save(&path, &render(&entries)) {
         Ok(()) => {
             let full = absolute_clean(&path);

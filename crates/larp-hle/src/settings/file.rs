@@ -183,8 +183,7 @@ fn localize_start_reason(why: &str) -> &str {
     larp_core::i18n::text(key)
 }
 
-/// The file as it is written when there is none: every option at its
-/// default, which leaves the title's own values.
+/// The first-run file uses the same four graphics defaults as the ZonX launcher.
 pub(super) fn default_text() -> String {
     let mut out = String::from(
         "; The compatibility layer's settings for this title: the title's graphics settings, which the
@@ -216,7 +215,11 @@ pub(super) fn default_text() -> String {
                 tail.push_str(&format!(" {var} wins over it."));
             }
             out.push_str(&format!("; {tail}\n"));
-            out.push_str(&format!("{} = default\n", s.key));
+            let initial = match s.key {
+                "motion_blur" | "upscaler_sharpening" | "reflex" | "antilag2" => "off",
+                _ => "default",
+            };
+            out.push_str(&format!("{} = {initial}\n", s.key));
         }
     }
     // The layer's own keys (`super::LAYER_KEYS`), not in the menu.

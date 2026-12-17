@@ -6589,6 +6589,10 @@ impl<'a> Lower<'a> {
         if self.same_fsrc(inst, 0, 1) {
             return self.s.m.bin(c, Bin::Mul, a, a);
         }
+        // Experimental (`LARP_RDNA_FLOAT` bit 0x10): the plain product always.
+        if host_rdna() & super::rdna::LEGACY_PLAIN != 0 {
+            return self.s.m.bin(c, Bin::Mul, a, b);
+        }
         // Opt-in (`LARP_RDNA_FLOAT` bit 2): a product of two finite numbers is
         // the plain one, and of one finite number and anything else the plain
         // one unless the finite one is 0. Not exact: where a factor is -0 or
@@ -20304,6 +20308,33 @@ mod rdna_float_tests {
     fn the_default_is_the_exact_forms() {
         assert_eq!(rdna::EXACT, rdna::MAX_MIN | rdna::MED3 | rdna::FRACT);
         assert_eq!(rdna::EXACT & rdna::LEGACY, 0);
+    }
+
+    #[test]
+    fn advanced_mask_is_opt_in_and_does_not_enable_other_experiments() {
+        use crate::emit::parse_rdna_float;
+        assert_eq!(parse_rdna_float(None), rdna::EXACT);
+        assert_eq!(parse_rdna_float(Some("invalid")), rdna::EXACT);
+        assert_eq!(parse_rdna_float(Some("0xf")), rdna::ALL);
+        assert_eq!(parse_rdna_float(Some("0x1f")), rdna::ALL | rdna::LEGACY_PLAIN);
+        assert_eq!(parse_rdna_float(Some("31")), 0x1f);
+        assert_eq!(parse_rdna_float(Some("0x2f")), rdna::ALL);
+        assert_eq!(rdna::ALL & rdna::LEGACY_PLAIN, 0);
+    }
+
+    #[test]
+    fn advanced_legacy_product_matches_plain_mul_only_when_enabled() {
+        // Lane zero makes 0 * reciprocal(0), where the guard matters.
+        let reciprocal = vop1(0x2a, 5, V4);
+        let legacy = [reciprocal, vop2(0x07, 4, 5, V4)];
+        let plain = [reciprocal, vop2(0x08, 4, 5, V4)];
+        let guarded = translate(Some(0x0f), &legacy);
+        let fast = translate(Some(0x1f), &legacy);
+        assert_ne!(guarded, fast);
+        assert_eq!(fast, translate(Some(0x0f), &plain));
+        assert_eq!(fast, translate(Some(rdna::LEGACY_PLAIN), &legacy));
+        assert_eq!(translate(None, &legacy), translate(Some(0), &legacy));
+        assert_eq!(guarded, translate(Some(0x0f), &legacy));
     }
 
     /// A median of three unknown values stays spelled out.

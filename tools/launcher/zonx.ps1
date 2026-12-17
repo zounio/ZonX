@@ -10,6 +10,9 @@ function Set-ZonXStatus([string]$State) {
 }
 function Set-ZonXOptions {
     if ($env:ZONX_UI_TOKEN -cnotmatch '^[0-9a-f]{32}$') { return }
+    # Let the in-game controls take over when no launcher override is selected.
+    if (!$env:ZONX_UI_DS_TRIGGERS) { $env:LARP_DS_TRIGGERS = $null }
+    if (!$env:ZONX_UI_PROMPTS) { $env:LARP_PROMPTS = $null }
     $allowed = @{
         RESOLUTION = '1280x720','1664x936','1920x1080','2560x1080','2560x1440','3440x1440','3840x1080','3840x1200','3840x1600','3840x2160','5120x1440'
         UPSCALER = 'dlss','fsr','xess','dittosr','off'
@@ -20,7 +23,24 @@ function Set-ZonXOptions {
         FRAME_GENERATION = 'off','2x','3x','4x','5x','6x'
         FRAME_GENERATOR = 'dlss','fsr','xess','mvfg','ditto'
         REFLEX = 'off','on','boost'
-        TEXTURE_DETAIL = 'full','1 level down','2 levels down'
+        DISPLAY_MODE = 'windowed','borderless'
+        SYNC_INTERVAL = '1','2','3','4'
+        MOTION_BLUR = 'off','on'
+        GAMMA = @(0..30 | ForEach-Object { "$_" })
+        MOUSE_SENS = '0.25','0.5','0.75','1','1.25','1.5','2','3'
+        DS_TRIGGER_STRENGTH = 'strong','medium','weak','off'
+        DS_LIGHTBAR = 'dynamic','off','blue','red','amber','magenta','white'
+        HAPTICS_GAIN_DB = '0','4','6','8','10','12','14'
+        PANEL_CORNER = 'top-left','top-right','bottom-left','bottom-right'
+        PANEL_SCALE = '50','60','70','80','90','100','110','120','130','140','150'
+        PANEL_OPACITY = '0','10','25','35','50','65','75','85','95','100'
+        PANEL_COLOR = 'black','plum','graphite','navy','petrol','forest','wine','violet','brown','midnight'
+        GRAPH_STYLE = 'line','bars','hidden'
+        GRAPH_HISTORY = '90','120','150','180','240','300','360'
+        GRAPH_TARGET = '0','30','40','45','60','75','90','100','120','144','165','240'
+        GRAPH_LIMIT = '6.9','8.3','10','11.1','13.3','16.7','20','25','33.3','40','50','100'
+        GRAPH_THICKNESS = '1','2','3','4'
+        GRAPH_FILL = '0','10','20','30','40','50','60','80','100'
         CROWD_DENSITY = '0%','25%','50%','75%','100%','125%','150%'
         TRAFFIC_DENSITY = '0%','25%','50%','75%','100%','125%','150%'
         HUD_PLACEMENT = 'centered','screen edges'
@@ -37,9 +57,18 @@ function Set-ZonXOptions {
         PERF_OVERLAY = '0','mini','medium'
         DSTORAGE_WORKERS = '4','8','12'
     }
-    foreach ($name in 'DS_TRIGGERS','ANTILAG2','FEED_DIRECT','FSR_FG_UI','COPY_ON_GRAPHICS','WORLD_MENU','TRAINER') {
+    foreach ($name in 'DS_HAPTICS','MOUSE_INVERT_Y','GRAPH_SPIKES','GRAPH_OUTPUT','GRAPH_LOWS','GRAPH_GPU','GRAPH_VRAM','GRAPH_PIPELINES','GRAPH_MINI','DS_TRIGGERS','ANTILAG2','FEED_DIRECT','FSR_FG_UI','COPY_ON_GRAPHICS','WORLD_MENU','TRAINER') {
         $allowed[$name] = '0','1'
     }
+    foreach ($name in 'GRAPH_COLOR','GRAPH_SPIKE_COLOR','GRAPH_TARGET_COLOR') {
+        $allowed[$name] = 'aqua','pink','white','lime','amber','blue','violet','red'
+    }
+    foreach ($name in @(
+        'PANEL_SMALL_DETAIL','GRAPH_GRID','GRAPH_PEAK',
+        'GRAPH_MEDIAN','GRAPH_HITCHES','GRAPH_SESSION','GRAPH_CPU','GRAPH_LIMITER','GRAPH_PRIVATE',
+        'GRAPH_COMMIT','GRAPH_HEADROOM','GRAPH_SHARED','GRAPH_TRANSFER','GRAPH_BUDGET','GRAPH_UPSCALER',
+        'GRAPH_MODE','GRAPH_SIZE','GRAPH_FG','GRAPH_RT','GRAPH_DENOISER','GRAPH_ANTILAG'
+    )) { $allowed[$name] = '0','1' }
     foreach ($name in $allowed.Keys) {
         $value = [Environment]::GetEnvironmentVariable("ZONX_UI_$name")
         if (!$value) { continue }
@@ -55,5 +84,5 @@ function Set-ZonXOptions {
         $opt['stream_budget'] = $env:ZONX_UI_STREAM_BUDGET
     }
     if ($env:ZONX_UI_FRAME_RATE) { $opt['frame_rate'] = $env:ZONX_UI_FRAME_RATE }
-    if ($env:ZONX_UI_ANTILAG2 -eq '0') { $env:LARP_ANTILAG2_FG = '0' }
+    if ($env:ZONX_UI_ANTILAG2) { $env:LARP_ANTILAG2_FG = $env:LARP_ANTILAG2 }
 }

@@ -346,6 +346,43 @@ fn maps_keys() -> bool {
     ACTIVITY.maps_keys(mouse::controls_mode(), HOST_PAD_USED.load(Ordering::Relaxed), now())
 }
 
+#[cfg(windows)]
+#[derive(Debug, PartialEq, Eq)]
+enum PromptInput {
+    Pad(usize),
+    KeyboardMouse,
+}
+
+/// Check physical inputs before keyboard bindings are merged into each pad.
+/// A connected but idle pad must never win over the mouse or keyboard.
+#[cfg(windows)]
+fn prompt_input(pads: &[Option<PadState>; PADS], keyboard: bool, mouse: bool, blocked: bool) -> Option<PromptInput> {
+    if blocked {
+        return None;
+    }
+    if let Some(slot) = pads.iter().position(|pad| pad.is_some_and(|p| p.pressed())) {
+        return Some(PromptInput::Pad(slot));
+    }
+    (keyboard || mouse).then_some(PromptInput::KeyboardMouse)
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn prompt_input_ignores_drift_idle_and_menu_events() {
+    let mut pads = [None; PADS];
+    pads[0] = Some(PadState { right_y: 0.1, ..Default::default() });
+    assert_eq!(prompt_input(&pads, false, false, false), None);
+    assert_eq!(prompt_input(&pads, true, false, false), Some(PromptInput::KeyboardMouse));
+    pads[2] = Some(PadState { left_trigger: 0.8, ..Default::default() });
+    assert_eq!(prompt_input(&pads, true, true, false), Some(PromptInput::Pad(2)));
+    assert_eq!(prompt_input(&pads, true, true, true), None);
+    pads[2] = None;
+    assert_eq!(prompt_input(&pads, false, true, false), Some(PromptInput::KeyboardMouse));
+    assert_eq!(prompt_input(&pads, false, true, true), None);
+    pads[0] = Some(PadState { buttons: B, ..Default::default() });
+    assert_eq!(prompt_input(&pads, false, false, false), Some(PromptInput::Pad(0)));
+}
+
 #[cfg(test)]
 #[test]
 fn idle_or_disconnected_pads_hand_mapped_input_back_without_stealing_it_from_another_pad() {
@@ -609,13 +646,21 @@ fn f10_keeps_keyboard_navigation_and_search_when_pad_owns_gameplay() {
     assert_eq!(menu_poll_state(&pads, &find).2, [0xa2, b'F']);
 }
 
+/// The controller last used to navigate, including while F10 owns input.
+pub(crate) static LAST_PAD_SONY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The settings menu's share of a poll (`crate::settings`): the actions
 /// held on the host's pads and keyboard. While the menu takes the input
 /// the title gets pads at rest and no keys.
 fn menu_input(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> bool {
     use crate::settings as menu;
     let (held, pad_buttons, raw_vks) = menu_poll_state(pads, keys);
-    let pad_pressed = pads.iter().flatten().any(PadState::pressed);
+    let active_slot = pads.iter().position(|pad| pad.is_some_and(|p| p.pressed()));
+    let pad_pressed = active_slot.is_some();
+    #[cfg(windows)]
+    if let Some(slot) = active_slot {
+        LAST_PAD_SONY.store(host::slot_is_playstation(slot), Ordering::Relaxed);
+    }
     if pad_pressed || !keys.is_empty() {
         menu::from_pad(pad_pressed && keys.is_empty());
     }
@@ -1087,12 +1132,16 @@ impl State {
     ) -> Vec<Event> {
         let now = now();
         #[cfg(windows)]
-        if !blocked && larp_game::prompts::hook::live() {
+        if larp_game::prompts::hook::live() {
+            use larp_game::prompts::{Style, hook::set_active};
             let mouse = PROMPT_MOUSE.swap(false, Ordering::Relaxed);
-            if let Some(slot) = pads.iter().position(|pad| pad.is_some_and(|p| p.pressed())) {
-                larp_game::prompts::hook::set_active(host::slot_is_playstation(slot).then_some(larp_game::prompts::Style::PlayStation));
-            } else if mouse::controls_mode() != mouse::ControlsMode::Pad && (mouse || !keys.is_empty()) {
-                larp_game::prompts::hook::set_active(Some(larp_game::prompts::Style::KeyCaps));
+            if blocked {
+                PROMPT_MOTION.store(0, Ordering::Relaxed);
+            }
+            match prompt_input(&pads, !keys.is_empty(), mouse, blocked) {
+                Some(PromptInput::Pad(slot)) => set_active(host::slot_is_playstation(slot).then_some(Style::PlayStation)),
+                Some(PromptInput::KeyboardMouse) => set_active(Some(Style::KeyCaps)),
+                None => {}
             }
         }
 
@@ -1103,6 +1152,11 @@ impl State {
         }
         let any_pad = pads.iter().any(Option::is_some);
         let mapped = !blocked && maps_keys();
+        // A pad can close a menu while keyboard mapping is temporarily suspended.
+        #[cfg(windows)]
+        if !mapped && !blocked && mouse::mnk_enabled() {
+            mouse::poll_cursor_menus();
+        }
         if std::mem::replace(&mut self.mapped, mapped) != mapped {
             // Relative mouse packets received during the other device's turn
             // must not all become one turn of the camera on hand-off.
@@ -1858,6 +1912,7 @@ mod host {
 
     pub(super) fn slot_is_playstation(slot: usize) -> bool {
         PS_SLOT_IDS[slot].load(Ordering::Relaxed) != u64::MAX
+            || super::sdl::SONY_SLOTS[slot].load(Ordering::Relaxed)
     }
 
     fn ps_slot(slot: usize, id: u64) {

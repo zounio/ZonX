@@ -126,6 +126,47 @@ use crate::native::{HwStage, NativeProgram, RootType};
 use crate::{ShaderError, io, ir, resource, structure};
 
 pub use sampler::StaticSampler;
+
+/// `LARP_CMP_SAMPLER_FIX` (on by default on an AMD host; `1` on any host,
+/// `0` off): an immediate sampler a program compares with gets the
+/// comparison reduction in place of its own (`(filter & !0x180) | 0x80`).
+/// Off, the comparison bit is ORed in, which turns a minimum-reduction
+/// (0x100) sampler into a maximum one (0x180). From VIctory Bogdy (ByBogdy/
+/// victory-bogdy engine V2.1, on AMD since; GPL-3.0).
+fn cmp_sampler_fix() -> bool {
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let asked = *ASKED.get_or_init(|| parse_cmp_sampler_fix(std::env::var("LARP_CMP_SAMPLER_FIX").ok().as_deref()));
+    asked.unwrap_or_else(lower::host_is_amd)
+}
+
+fn parse_cmp_sampler_fix(value: Option<&str>) -> Option<bool> {
+    match value.map(str::trim) {
+        Some("0" | "off") => Some(false),
+        Some("1" | "on") => Some(true),
+        _ => None,
+    }
+}
+
+/// A static sampler's filter with the comparison reduction (`fixed`: the
+/// reduction it had cleared first).
+fn comparison_filter(filter: u32, fixed: bool) -> u32 {
+    if fixed { (filter & !0x180) | 0x80 } else { filter | 0x80 }
+}
+
+#[test]
+fn comparison_filter_replaces_the_reduction_only_when_fixed() {
+    // Minimum reduction (0x100) of a linear filter (0x15).
+    assert_eq!(comparison_filter(0x115, true), 0x95);
+    assert_eq!(comparison_filter(0x115, false), 0x195);
+    assert_eq!(comparison_filter(0x15, true), 0x95);
+    assert_eq!(comparison_filter(0x15, false), 0x95);
+    // Maximum (0x180) becomes comparison too.
+    assert_eq!(comparison_filter(0x195, true), 0x95);
+    assert_eq!(parse_cmp_sampler_fix(None), None);
+    assert_eq!(parse_cmp_sampler_fix(Some(" 0 ")), Some(false));
+    assert_eq!(parse_cmp_sampler_fix(Some("on")), Some(true));
+}
+
 // merge: the fork's `heap_first_lane` is upstream's final `heap_first_lane_enabled` (same
 // LARP_HEAP_FIRST_LANE switch); the fork's `host_is_amd` and native-FP16 exports stay.
 pub use lower::{
@@ -140,14 +181,15 @@ pub use lower::{
 /// of Androtim/MiniXS (GPL-3.0-or-later).
 pub fn rdna_float() -> u32 {
     static BITS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *BITS.get_or_init(|| {
-        let value = std::env::var("LARP_RDNA_FLOAT").ok();
-        let parsed = value.as_deref().map(str::trim).and_then(|v| match v.strip_prefix("0x") {
-            Some(hex) => u32::from_str_radix(hex, 16).ok(),
-            None => v.parse().ok(),
-        });
-        parsed.map_or(rdna::EXACT, |n| n & rdna::ALL)
-    })
+    *BITS.get_or_init(|| parse_rdna_float(std::env::var("LARP_RDNA_FLOAT").ok().as_deref()))
+}
+
+fn parse_rdna_float(value: Option<&str>) -> u32 {
+    let parsed = value.map(str::trim).and_then(|v| match v.strip_prefix("0x") {
+        Some(hex) => u32::from_str_radix(hex, 16).ok(),
+        None => v.parse().ok(),
+    });
+    parsed.map_or(rdna::EXACT, |n| n & (rdna::ALL | rdna::LEGACY_PLAIN))
 }
 
 /// The bits of [`rdna_float`] in use on this host (0 off RDNA): for the shader cache key.
@@ -169,8 +211,11 @@ pub mod rdna {
     pub const FRACT: u32 = 8;
     /// The forms that give the console's results on RDNA: the default.
     pub const EXACT: u32 = MAX_MIN | MED3 | FRACT;
-    /// Every form.
+    /// All original forms. Experimental forms require an explicit extra bit.
     pub const ALL: u32 = 15;
+    /// Sousa release 9662. Plain legacy products skip the zero guard, so
+    /// zero times infinity or NaN can return NaN in this mode.
+    pub const LEGACY_PLAIN: u32 = 0x10;
 }
 pub use rect::rect_list_gs;
 pub use shader::{
@@ -1716,7 +1761,7 @@ fn emit_program(
             .map(|(n, &w)| {
                 let mut s = StaticSampler::from_words(w);
                 if l.cmp_samplers >> n & 1 != 0 {
-                    s.filter |= 0x80;
+                    s.filter = comparison_filter(s.filter, cmp_sampler_fix());
                 }
                 s
             })

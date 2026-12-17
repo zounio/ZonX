@@ -67,7 +67,7 @@ impl Opt {
     fn allow_live_override(&mut self, live: bool) {
         let Some((_, value)) = self.env.as_ref() else { return };
         if !matches!(self.def.key, "frame_rate" | "upscaler" | "upscaler_mode"
-            | "upscaler_sharpening" | "antilag2")
+            | "upscaler_sharpening" | "antilag2" | "frame_generation" | "frame_generator")
             || matches!(self.when(live), When::Start(_))
         {
             return;
@@ -183,7 +183,7 @@ static QUEUED: AtomicBool = AtomicBool::new(false);
 /// made while the title runs takes effect at once, and [`asking`] runs
 /// every frame (the LOD scale's hold rides on it).
 static LIVE: AtomicBool = AtomicBool::new(false);
-/// The world LOD scale the `lod_scale` option asked for, as f32 bits (`0` =
+/// The world LOD scale the `object_detail_distance` option asked for, as f32 bits (`0` =
 /// nothing asked): the title's LOD start-up stores 1.0 over it and a
 /// subsystem init 0.0, and its per-frame consumer divides by it, so
 /// [`lod_scale_once`] puts the asked value back.
@@ -309,6 +309,8 @@ fn env(s: &Setting) -> Option<(String, f64)> {
                 .map(|c| c.value)
                 .or_else(|| t.parse::<f64>().ok().filter(|v| (0.33..=1.0).contains(v)))
         }
+        Target::Field { .. } if matches!(s.key, "gamma" | "sync_interval" | "motion_blur") =>
+            s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         Target::Field { .. } => text
             .trim()
             .parse::<u32>()
@@ -465,9 +467,9 @@ fn ours(target: Target, value: Option<f64>) {
     use larp_gpu::reflex::{self, Mode};
     match target {
         Target::Reflex => reflex::set(match value {
-            Some(0.0) => Mode::Off,
+            Some(1.0) => Mode::On,
             Some(2.0) => Mode::Boost,
-            _ => Mode::On,
+            _ => Mode::Off,
         }),
         Target::AntiLag2 => larp_gpu::antilag::set(value == Some(1.0)),
         Target::FrameGeneration => {
@@ -758,13 +760,52 @@ fn save_count() -> usize {
 
 /// Writes the file's text, through a new file put in its place.
 fn save(path: &Path, text: &str) -> std::io::Result<()> {
-    let new = path.with_extension("ini.new");
-    std::fs::write(&new, text)?;
-    std::fs::rename(&new, path)?;
+    save_ini_with(path, text, |tmp, dest| std::fs::rename(tmp, dest))?;
     #[cfg(test)]
     SAVE_COUNT.with(|c| c.set(c.get() + 1));
     Ok(())
 }
+
+pub(crate) fn save_ini_with(
+    path: &Path,
+    text: &str,
+    mut publish: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Write};
+
+    let mut attempt = 0u64;
+    let (temp, mut file) = loop {
+        let mut name = path.as_os_str().to_owned();
+        name.push(format!(".{}.{attempt}.new", std::process::id()));
+        let temp = PathBuf::from(name);
+        match std::fs::File::create_new(&temp) {
+            Ok(file) => break (temp, file),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => attempt += 1,
+            Err(error) => return Err(error),
+        }
+    };
+    let written = file.write_all(text.as_bytes());
+    drop(file);
+    let result = written.and_then(|()| {
+        // Bound time spent retrying on the input path. Windows scanners can
+        // briefly deny access, sharing or locking during a rename.
+        const RETRY_MS: [u64; 3] = [1, 2, 4];
+        let mut delays = RETRY_MS.into_iter();
+        loop {
+            let Err(error) = publish(&temp, path) else { return Ok(()) };
+            if !cfg!(windows) || !matches!(error.raw_os_error(), Some(5 | 32 | 33)) {
+                return Err(error);
+            }
+            let Some(delay) = delays.next() else { return Err(error) };
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+        }
+    });
+    if result.is_err() || !cfg!(windows) {
+        let _ = std::fs::remove_file(temp);
+    }
+    result
+}
+
 
 /// Reads the settings file at `path`, writing it with its defaults first
 /// if there is none, and says in the log what it changes. Call before the
@@ -970,7 +1011,13 @@ pub fn lod_scale_at(at: usize) {
     LOD_SCALE_AT.store(at, Ordering::Relaxed);
 }
 
-/// The value the `lod_scale` option asks this run for, `None` for the
+/// Follow the current object detail key when applying settings and on live edits
+/// (larp #6574). The former lod_scale key is only a file alias.
+fn lod_for_hold(opts: &[Opt]) -> Option<f64> {
+    opts.iter().find(|o| o.def.key == "object_detail_distance").and_then(Opt::written)
+}
+
+/// The value the `object_detail_distance` option asks this run for, `None` for the
 /// title's own: as much of it as the hold needs (`0` = nothing asked).
 fn lod_want(want: Option<f64>) {
     LOD_WANT.store(want.map_or(0, |v| (v as f32).to_bits()), Ordering::Relaxed);
@@ -1006,7 +1053,7 @@ fn lod_say(said: &AtomicU8) -> bool {
     true
 }
 
-/// One hold of the title's world LOD scale: what the `lod_scale` option
+/// One hold of the title's world LOD scale: what the `object_detail_distance` option
 /// asked for is put back whenever the title has replaced it (its LOD
 /// start-up stores 1.0 at +0x1df504d, a subsystem init 0.0 at +0x5c7c855,
 /// and the per-frame consumer divides by it, so 0.0 is worse than 1.0).
@@ -1268,10 +1315,8 @@ pub unsafe fn applying(block: *mut u8) {
     let first = !s.applied;
     s.applied = true;
     let mut ours = Vec::new();
+    lod_want(lod_for_hold(&s.opts));
     for o in &mut s.opts {
-        if o.def.key == "lod_scale" {
-            lod_want(o.written());
-        }
         // SAFETY: the caller's block.
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
@@ -1397,6 +1442,7 @@ pub unsafe fn asking(manager: usize) {
             given.push(format!("{}={}", o.def.key, o.number(v)));
         }
     }
+    lod_want(lod_for_hold(&s.opts));
     QUEUED.store(false, Ordering::Release);
     drop(guard);
     if given.is_empty() {
@@ -1485,6 +1531,20 @@ mod tests {
     fn legacy_ui_size_only_uses_active_virtual_hud() {
         assert_eq!(legacy_ui_size(None), (3840, 2160));
         assert_eq!(legacy_ui_size(Some((5160, 2160))), (5160, 2160));
+    }
+
+    #[test]
+    fn object_detail_hold_uses_canonical_key_and_releases_at_default() {
+        let key = larp_game::settings::renamed_key("lod_scale").unwrap();
+        let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
+        let mut opts = [Opt {
+            def, wanted: None, running: None, queued: None, title: Some(1.0), launch: None, env: None,
+        }];
+        assert_eq!(super::lod_for_hold(&opts), None);
+        opts[0].running = parse(def, "1.5").unwrap();
+        assert_eq!(super::lod_for_hold(&opts), Some(1.5));
+        opts[0].running = None;
+        assert_eq!(super::lod_for_hold(&opts), None);
     }
 
     /// The hold writes only when the title's value differs from what was
@@ -1609,8 +1669,25 @@ mod tests {
     }
 
     #[test]
-    fn the_effect_rows_and_motion_blur_have_no_variable() {
-        for key in ["vignette", "film_grain", "lens_flares", "motion_blur"] {
+    fn launcher_fields_accept_only_listed_choices() {
+        const VAR: &str = "LARP_TEST_LAUNCHER_FIELD";
+        for (key, env_name, valid, invalid) in [
+            ("motion_blur", "LARP_MOTION_BLUR", "on", "2"),
+            ("gamma", "LARP_GAMMA", "30", "31"),
+            ("sync_interval", "LARP_SYNC_INTERVAL", "4", "0"),
+        ] {
+            let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
+            assert_eq!(def.env, Some(env_name));
+            assert_eq!(from_env(key, VAR, valid), def.choices.iter().find(|c| c.text == valid).map(|c| c.value));
+            assert_eq!(from_env(key, VAR, invalid), None);
+        }
+        assert_eq!(from_env("motion_blur", VAR, "off"), Some(0.0));
+        assert_eq!(from_env("gamma", VAR, "0"), Some(0.0));
+    }
+
+    #[test]
+    fn unrelated_screen_effects_have_no_variable() {
+        for key in ["vignette", "film_grain", "lens_flares"] {
             let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
             assert_eq!(def.env, None, "{key}");
             assert!(env(def).is_none(), "{key}");
@@ -1658,10 +1735,20 @@ mod tests {
     }
 
     #[test]
-    fn the_effect_and_hdr_rows_are_at_default_in_a_new_settings_file() {
-        // Nothing is asked of the title or the layer until a player says so.
+    fn new_settings_disable_latency_features_sharpening_and_motion_blur() {
         let file = file::File::parse(&file::default_text());
-        for key in ["vignette", "film_grain", "lens_flares", "motion_blur", "hdr", "hdr_paper_white", "hdr_peak_nits"] {
+        for key in ["motion_blur", "upscaler_sharpening", "reflex", "antilag2"] {
+            let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
+            let entry = file.entries().find(|e| e.key == key).unwrap();
+            let index = parse(def, entry.value).unwrap().unwrap();
+            assert_eq!(def.choices[index].value, 0.0, "{key}");
+        }
+    }
+
+    #[test]
+    fn unrelated_effects_and_hdr_stay_at_default_in_a_new_settings_file() {
+        let file = file::File::parse(&file::default_text());
+        for key in ["vignette", "film_grain", "lens_flares", "hdr", "hdr_paper_white", "hdr_peak_nits"] {
             let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
             let entry = file.entries().find(|e| e.key == key).unwrap_or_else(|| panic!("{key} is not in the file"));
             assert_eq!(parse(def, entry.value), Some(None), "{key} = {}", entry.value);
@@ -1683,5 +1770,58 @@ mod tests {
         assert_eq!(scale_from_env("0.75"), Some(("0.75".to_owned(), 0.75)));
         assert_eq!(scale_from_env("0.2"), None);
         assert_eq!(scale_from_env("junk"), None);
+    }
+}
+
+#[cfg(test)]
+mod stability_tests {
+    #[test]
+    #[cfg(windows)]
+    fn ini_publication_retries_only_transient_locks_and_reuses_the_staged_file() {
+        let path = std::env::temp_dir().join(format!("larp-ini-retry-{}.ini", std::process::id()));
+        for (code, failures, expected) in [(5, 1, 2), (32, 2, 3), (33, 8, 4), (183, 1, 1)] {
+            let mut attempts = 0;
+            let mut staged = None;
+            let result = super::save_ini_with(&path, "ready", |temp, destination| {
+                assert_eq!(staged.get_or_insert_with(|| temp.to_owned()), temp);
+                assert_eq!(std::fs::read_to_string(temp).unwrap(), "ready");
+                attempts += 1;
+                if attempts <= failures {
+                    return Err(std::io::Error::from_raw_os_error(code));
+                }
+                std::fs::rename(temp, destination)
+            });
+            assert_eq!(attempts, expected);
+            assert!(!staged.unwrap().exists());
+            if failures < expected {
+                result.unwrap();
+                std::fs::remove_file(&path).unwrap();
+            } else {
+                assert_eq!(result.unwrap_err().raw_os_error(), Some(code));
+                assert!(!path.exists());
+            }
+        }
+    }
+
+    #[test]
+    fn saving_settings_preserves_other_staged_writes_and_cleans_up_failures() {
+        let root = std::env::temp_dir().join(format!("larp-settings-staging-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("settings.ini");
+        let staged = root.join("settings.ini.new");
+        std::fs::write(&staged, "another writer").unwrap();
+        super::save(&path, "first").unwrap();
+        super::save(&path, "second").unwrap();
+        let other = std::fs::read_to_string(&staged).ok();
+        let contents = std::fs::read_to_string(&path).unwrap();
+        let blocked = root.join("blocked.ini");
+        std::fs::create_dir(&blocked).unwrap();
+        let error = super::save(&blocked, "ignored");
+        let entries = std::fs::read_dir(&root).unwrap().count();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(other.as_deref(), Some("another writer"));
+        assert_eq!(contents, "second");
+        assert!(error.is_err());
+        assert_eq!(entries, 3);
     }
 }

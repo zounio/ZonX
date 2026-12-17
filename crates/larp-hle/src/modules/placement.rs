@@ -250,11 +250,36 @@ enum Mode {
     Free,
 }
 
+// Intel CPUID 7.0 EDX bit 15 identifies hybrid packages. Explicit placement wins.
+fn intel_hybrid() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::__cpuid;
+        let cpu = __cpuid(0);
+        cpu.eax >= 7 && (cpu.ebx, cpu.edx, cpu.ecx) == (0x756e6547, 0x49656e69, 0x6c65746e)
+            && __cpuid(7).edx & (1 << 15) != 0
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
+fn effective_mode(value: Option<&std::ffi::OsStr>, hybrid: bool) -> Mode {
+    if hybrid && value.is_none_or(|v| v.is_empty()) { Mode::Free } else { parse_mode(value) }
+}
+
+#[test]
+fn hybrid_automatic_placement_respects_explicit_choices() {
+    assert_eq!(effective_mode(None, true), Mode::Free);
+    assert_eq!(effective_mode(None, false), Mode::Fast);
+    assert_eq!(effective_mode(Some("fast".as_ref()), true), Mode::Fast);
+    assert_eq!(effective_mode(Some("title".as_ref()), true), Mode::Title);
+}
+
 /// The mode, read when first asked ([`start`]).
 fn mode() -> Mode {
     static MODE: OnceLock<Mode> = OnceLock::new();
     *MODE.get_or_init(|| {
-        let mode = parse_mode(std::env::var_os("LARP_CORES").as_deref());
+        let mode = effective_mode(std::env::var_os("LARP_CORES").as_deref(), intel_hybrid());
         if mode == Mode::Free {
             tracing::info!("thread placement: LARP_CORES=free; nothing is bound");
         }

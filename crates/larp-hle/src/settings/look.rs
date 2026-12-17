@@ -151,6 +151,7 @@ fn find_action(s: &mut State, act: u32) {
 #[derive(Default)]
 pub(super) struct Place {
     search: Option<Finder>,
+    last_clock: Option<usize>,
     pub(super) tab: usize,
     pub(super) in_category: bool,
     /// Per tab: the row picked (an index into the tab's rows).
@@ -215,76 +216,22 @@ struct Tab {
 /// The tested options' places: tab, then its sections and their keys. A
 /// key that is not an option is passed over; `*style` is the menu's style.
 const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
-    (
-        "look.tab.display",
-        &[
-            (
-                "look.section.output",
-                &["+display_mode", "resolution", "frame_rate", "sync_interval", "+stretch"],
-            ),
-            ("look.section.image", &["gamma", "exposure", "hdr", "hdr_paper_white", "hdr_peak_nits"]),
-            ("look.section.effects", &["vignette", "film_grain", "lens_flares", "depth_of_field", "dark_edges",
-                "motion_blur", "motion_blur_limit", "motion_blur_scale"]),
-        ],
-    ),
-    (
-        "look.tab.graphics",
-        &[
-            ("look.section.detail", &["+graphics_preset", "texture_detail", "taa",
-                "upscaler", "scaling_mode", "upscaler_mode", "upscaler_sharpening"]),
-            ("look.section.population", &["crowd_density", "traffic_density", "weather_fix"]),
-        ],
-    ),
-    (
-        "look.tab.performance",
-        &[
-            ("look.section.generation", &["frame_generation", "frame_generator", "+fg_backend", "+mfg_unlocker",
-                "antilag2", "reflex"]),
-            ("look.section.memory", &["+stream_budget", "+card_budget", "*heap", "nvapi_cvv"]),
-        ],
-    ),
-    (
-        "look.tab.controls",
-        &[
-            ("look.section.mouse", &["+sensitivity", "+invert_y", "+wheel_invert"]),
-            (
-                "look.section.camera",
-                &["first_person", "first_person_fov", "first_person_vehicle_fov", "fov_third_on_foot", "fov_third_vehicle", "+vehicle_auto_center", "*keyboard_driving"],
-            ),
-            ("look.section.pad", &["+controls", "+prompts", "+ds_triggers", "+ds_trigger_strength", "+ds_lightbar", "+ds_haptics", "+haptics_gain"]),
-        ],
-    ),
-    (
-        "look.tab.hud",
-        &[
-            ("look.section.indicators", &["hud_placement", "hud_scale", "+advisor"]),
-            (
-                "look.section.panels",
-                &["+panel_shown", "+perf_overlay", "+panel_corner", "+panel_scale", "+panel_opacity", "+panel_color", "+panel_small_detail"],
-            ),
-        ],
-    ),
-    (
-        "look.tab.cheats",
-        &[
-            ("look.section.world_time", &["weather", "weather_frozen", "clock", "clock_paused", "time_scale"]),
-            ("look.section.player_police", &[
-                "player", "wanted", "never_wanted", "invincible", "infinite_stamina", "no_ragdoll", "infinite_ammo",
-            ]),
-            ("look.section.vehicle", &["vehicle", "vehicle_invincible", "bulletproof_tyres", "seatbelt"]),
-            (
-                "look.section.spawn",
-                &["spawn_cars", "spawn_bikes", "spawn_boats", "spawn_aircraft", "spawn_utility", "spawn_emergency", "spawn_other"],
-            ),
-        ],
-    ),
-    (
-        "look.tab.system",
-        &[
-            ("look.section.menu", &["*console", "language", "*style", "*text", "*see"]),
-            ("look.section.files", &["*export", "*import", "*restart", "*factory_reset"]),
-        ],
-    ),
+    ("look.section.pad", &[("look.section.pad", &["+prompts", "+ds_triggers", "+ds_trigger_strength", "+ds_haptics"])]),
+    ("look.section.mouse", &[("look.section.mouse", &["+sensitivity", "+invert_y", "*keyboard_driving"])]),
+    ("look.section.camera", &[("look.section.camera", &["first_person", "+vehicle_auto_center"])]),
+    ("look.tab.hud", &[("look.section.indicators", &["hud_scale", "+panel_shown", "*text", "*see"])]),
+    ("look.tab.graphics", &[("look.section.generation", &["frame_generation", "frame_generator"])]),
+    ("look.tab.quality", &[
+        ("look.section.effects", &["vignette", "film_grain", "lens_flares", "depth_of_field", "dark_edges", "motion_blur_limit", "motion_blur_scale"]),
+        ("look.section.image", &["texture_detail", "scaling_mode", "taa", "hdr_paper_white", "hdr_peak_nits", "nvapi_cvv"]),
+    ]),
+    ("look.tab.cheats", &[
+        ("look.section.world_time", &["weather", "weather_frozen", "clock", "clock_paused", "time_scale"]),
+        ("look.section.player_police", &["player", "invincible", "infinite_stamina", "no_ragdoll", "infinite_ammo"]),
+        ("look.section.wanted", &["wanted", "never_wanted"]),
+        ("look.section.vehicle", &["vehicle", "vehicle_invincible", "bulletproof_tyres", "seatbelt"]),
+        ("look.section.spawn", &["spawn_cars", "spawn_bikes", "spawn_boats", "spawn_aircraft", "spawn_utility", "spawn_emergency", "spawn_other"]),
+    ]),
 ];
 
 /// The untested options' structured layout: tab, then its CPU/GPU sections and ordered keys.
@@ -404,6 +351,11 @@ const UNTESTED_LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                     "texture_distance_buildings",
                     "texture_distance_objects",
                     "texture_distance_hd_models",
+                ],
+            ),
+            (
+                "look.section.distant_textures",
+                &[
                     "texture_distance_lone_hd",
                     "texture_distance_distant",
                     "texture_distance_far_1",
@@ -441,6 +393,12 @@ const UNTESTED_LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         ],
     ),
 ];
+
+pub(super) fn quality_key(def: &larp_game::settings::Setting) -> bool {
+    def.page == Page::Untested || LAYOUT.iter().any(|(name, groups)| {
+        *name == "look.tab.quality" && groups.iter().any(|(_, keys)| keys.contains(&def.key))
+    })
+}
 
 /// Position of an untested setting in [`UNTESTED_LAYOUT`] for classic-menu sorting.
 pub(super) fn untested_order(key: &str) -> usize {
@@ -540,13 +498,14 @@ fn catalogue(s: &State, cheats: bool) -> Vec<Tab> {
                 .collect(),
         })
         .collect();
-    // Tested options this layout does not name: under "Other" in the first tab.
-    let other: Vec<Item> = (0..s.opts.len())
-        .filter(|&o| !placed[o] && s.opts[o].def.page == Page::Picture)
-        .map(Item::Opt)
-        .collect();
-    tabs[0].sections.push(Section { title: "look.section.other", items: other });
-
+    if let Some(tab) = tabs.iter_mut().find(|tab| tab.name == "look.tab.quality") {
+        for &(title, keys) in UNTESTED_LAYOUT.iter().flat_map(|(_, sections)| sections.iter()) {
+            let items = keys.iter().filter_map(|&key| {
+                push_layout_item(key, Page::Untested, s, &find, &mut placed)
+            }).collect();
+            tab.sections.push(Section { title, items });
+        }
+    }
     if let Some(tab) = tabs.iter_mut().find(|tab| tab.name == "look.tab.cheats") {
         let items = s.opts.iter().enumerate()
             .filter(|(i, opt)| !placed[*i] && opt.def.page == Page::World)
@@ -568,36 +527,6 @@ fn catalogue(s: &State, cheats: bool) -> Vec<Tab> {
             }
             section.items = rows;
         }
-    }
-
-    let untested_start = tabs.len();
-    for (name, sections) in UNTESTED_LAYOUT {
-        tabs.push(Tab {
-            name,
-            sections: sections
-                .iter()
-                .map(|(title, keys)| Section {
-                    title,
-                    items: keys
-                        .iter()
-                        .filter_map(|&k| push_layout_item(k, Page::Untested, s, &find, &mut placed))
-                        .collect(),
-                })
-                .collect(),
-        });
-    }
-    // Any future untested options not explicitly named in UNTESTED_LAYOUT.
-    let extra_untested: Vec<Item> = (0..s.opts.len())
-        .filter(|&o| !placed[o] && s.opts[o].def.page == Page::Untested)
-        .map(Item::Opt)
-        .collect();
-    if !extra_untested.is_empty()
-        && let Some(engine_sec) = tabs[untested_start]
-            .sections
-            .iter_mut()
-            .find(|sec| sec.title == "look.section.untested_engine")
-    {
-        engine_sec.items.extend(extra_untested);
     }
 
     for t in &mut tabs {
@@ -720,6 +649,7 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
 fn set_to(s: &mut State, item: Item, to: usize) {
     match item {
         Item::Opt(o) => {
+            if s.opts[o].def.key == "clock" { s.menu.look.last_clock = Some(to); }
             // Zero is the independent Clear command. Picker row zero means one star.
             let to = to + usize::from(momentary(&s.opts[o]) || s.opts[o].launch.is_some())
                 + usize::from(s.opts[o].def.key == "wanted");
@@ -775,9 +705,14 @@ pub(super) fn act_on(s: &mut State, act: u32) {
     // Reset the tab? Yes or no, nothing else.
     if s.menu.look.ask_reset {
         if act & CONFIRM != 0 {
+            // Save a page reset as a single transaction, with one pre-reset backup.
+            let changes: Vec<_> = list.iter().filter_map(|item| match *item {
+                Item::Opt(o) if s.opts[o].env.is_none() && s.opts[o].def.target.kept() => Some((o, None)),
+                _ => None,
+            }).collect();
+            menu::change_many(s, &changes);
             for item in &list {
                 match *item {
-                    Item::Opt(o) if s.opts[o].env.is_none() && s.opts[o].def.target.kept() => menu::change(s, o, None),
                     Item::Text => menu::set_value(s, "text", None),
                     Item::See => menu::set_see(s, menu::SEE_DEFAULT),
                     // The preset row is an action and the panel shown is what F9 shows now, not settings.
@@ -816,6 +751,12 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         }
         return;
     }
+    // Shoulders and Q/E follow the page strip or the open tab's groups.
+    if act & (PREV_PAGE | NEXT_PAGE) != 0 && (!s.menu.look.in_category || tabs[tab].sections.len() == 1) {
+        s.menu.look.tab = (tab + if act & PREV_PAGE != 0 { n - 1 } else { 1 }) % n;
+        s.menu.look.in_category = false;
+        return;
+    }
     // Jump to a section without cycling a value or triggering a one-shot action.
     if act & (PREV_PAGE | NEXT_PAGE) != 0 {
         let page = &tabs[tab];
@@ -825,11 +766,11 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         s.menu.look.in_category = true;
         return;
     }
-    // The sidebar previews categories without editing their values.
+    // The tab strip previews categories without editing their values.
     if !s.menu.look.in_category {
-        if act & UP != 0 {
+        if act & (UP | LEFT) != 0 {
             s.menu.look.tab = (tab + n - 1) % n;
-        } else if act & DOWN != 0 {
+        } else if act & (DOWN | RIGHT) != 0 {
             s.menu.look.tab = (tab + 1) % n;
         } else if act & CONFIRM != 0 {
             s.menu.look.in_category = true;
@@ -1009,8 +950,10 @@ struct Line {
 /// painting (at the present) needs nothing of it.
 #[derive(Clone)]
 struct View {
+    last_clock: Option<usize>,
     search: Option<Finder>,
     cheats: bool,
+    quality: bool,
     in_category: bool,
     sony: bool,
     timing: Option<&'static str>,
@@ -1085,6 +1028,10 @@ fn console_name(series_s: bool) -> &'static str {
 
 // Match explicit prompt choices. Probe HID once for automatic controller icons.
 fn sony_prompts() -> bool {
+    #[cfg(windows)]
+    if larp_game::prompts::hook::live() {
+        return crate::modules::gameinput::LAST_PAD_SONY.load(std::sync::atomic::Ordering::Relaxed);
+    }
     static SONY: OnceLock<bool> = OnceLock::new();
     *SONY.get_or_init(|| {
         match std::env::var("LARP_PROMPTS")
@@ -1200,15 +1147,18 @@ fn view(s: &State) -> View {
             }
             Item::Start(i) => {
                 let o = &super::extra::STARTS[i];
-                let at = super::extra::current(s, i);
                 let fixed = super::extra::fixed(i);
+                let at = if fixed {
+                    o.first.and_then(|key| std::env::var(key).ok())
+                        .and_then(|value| o.values.iter().position(|v| v.0.eq_ignore_ascii_case(value.trim())))
+                } else { None }.unwrap_or_else(|| super::extra::current(s, i));
                 let values: Vec<String> = o.values.iter().map(|v| super::extra::name(v.1).to_owned()).collect();
                 let off_on = o.values.len() == 2 && o.values.iter().all(|v| v.1.starts_with("menu.choice.o"));
                 Line {
                     label: t(&format!("look.start.{}.label", o.key)).to_owned(),
                     value: values[at].clone(),
-                    control: if off_on { Control::Switch(o.values[at].0 == "1") } else { Control::Choice },
-                    values,
+                    control: if !fixed && off_on { Control::Switch(o.values[at].0 == "1") } else { Control::Choice },
+                    values: if fixed { Vec::new() } else { values },
                     dim: fixed,
                     pending: false,
                 }
@@ -1279,7 +1229,7 @@ fn view(s: &State) -> View {
         }),
         _ => None,
     };
-    let (help_title, help_text, options, mut notes) = match list.get(at) {
+    let (help_title, help_text, options, notes) = match list.get(at) {
         Some(Item::Style) => (
             t("look.menu_style.label").to_owned(),
             t("look.menu_style.about").to_owned(),
@@ -1359,7 +1309,7 @@ fn view(s: &State) -> View {
                 vec![t("look.console.next").to_owned()]
             };
             if super::extra::fixed(i) {
-                notes.push(larp_core::i18n::format("look.start.fixed_by", &[&o.first.unwrap_or("")]));
+                notes = vec![t("look.start.fixed").to_owned()];
             }
             (
                 t(&format!("look.start.{}.label", o.key)).to_owned(),
@@ -1442,9 +1392,6 @@ fn view(s: &State) -> View {
         }
         None => (String::new(), String::new(), Vec::new(), Vec::new()),
     };
-    if UNTESTED_LAYOUT.iter().any(|(name, _)| *name == tabs[tab].name) {
-        notes.insert(0, "Warning! Only change advanced graphics settings if you understand what they do.".into());
-    }
     let select_key = match list.get(at) {
         Some(Item::Action(..)) => "look.run",
         Some(Item::Opt(o)) if momentary(&s.opts[*o]) => {
@@ -1457,12 +1404,15 @@ fn view(s: &State) -> View {
     let foot_note = match &s.menu.note {
         Some(note) => Some(note.clone()),
         None if tabs[tab].name == "look.tab.cheats" => Some(t("look.session").to_owned()),
+        None if tabs[tab].name == "look.tab.quality" => Some("Experimental graphics. Use at your own risk. Changes are saved automatically.".into()),
         None if pending_any => Some(t("look.pending_restart").to_owned()),
         None => None,
     };
     View {
+        last_clock: s.menu.look.last_clock,
         search: s.menu.look.search.clone(),
         cheats: tabs[tab].name == "look.tab.cheats",
+        quality: tabs[tab].name == "look.tab.quality",
         timing,
         in_category: s.menu.look.in_category,
         sony: s.menu.look.pad && sony_prompts(),
@@ -1623,6 +1573,7 @@ struct LookHitMap {
     sections: Vec<(usize, HitRect)>,
     rows: Vec<RowHit>,
     options: Vec<(usize, HitRect)>,
+    presets: Vec<(usize, HitRect)>,
     pages: Vec<(u32, HitRect)>,
     picker: Option<(usize, usize)>,
     foot_buttons: Vec<(char, HitRect)>,
@@ -1718,6 +1669,16 @@ fn click_picture(s: &mut State, map: &LookHitMap, px: f32, py: f32) -> bool {
     let at = s.menu.look.row[tab].min(list.len().saturating_sub(1));
     // Ignore stale picker hits after a page/row change or a double click.
     if map.picker != s.menu.look.choosing.map(|_| (tab, at)) { return false; }
+    for &(preset, rect) in &map.presets {
+        if rect.contains(px, py) && tabs_vec[tab].name == "look.tab.cheats"
+            && let Some(index) = list.iter().position(|item| matches!(*item, Item::Opt(o) if s.opts[o].def.key == "clock"))
+        {
+            s.menu.look.row[tab] = index;
+            s.menu.look.in_category = true;
+            set_to(s, list[index], preset);
+            return true;
+        }
+    }
     for &(action, rect) in &map.pages {
         if rect.contains(px, py) {
             act_on(s, action);
@@ -1823,10 +1784,10 @@ pub(super) fn show(s: &State) -> bool {
 type Rgb = (u8, u8, u8);
 
 const WHITE: Rgb = (250, 248, 246);
-const IVORY: Rgb = (255, 196, 146);
-const LILAC: Rgb = (188, 186, 201);
+const IVORY: Rgb = (94, 244, 239);
+const LILAC: Rgb = (199, 191, 212);
 const INK: Rgb = (23, 19, 26);
-const PINK: Rgb = (255, 137, 111);
+const PINK: Rgb = (255, 70, 175);
 const DIM: Rgb = (174, 171, 190);
 
 const TITLE_FACE: &str = "Segoe UI";
@@ -2218,12 +2179,14 @@ fn draw_control(
     match control {
         Control::Switch(on) => {
             // The word, then the switch at the right.
-            let (x, wd, ht) = (geo.x(arrow_right - 55.0), geo.s(61.0), geo.s(28.0));
+            let (x, wd, ht) = (geo.x(arrow_right - 55.0), geo.s(72.0), geo.s(37.0));
             let track = if on { PINK } else { (96, 95, 116) };
             c.capsule(x, mid - ht / 2.0, wd, ht, track);
-            let r = ht / 2.0 - geo.s(3.0);
+            let d = geo.s(2.5);
+            c.capsule(x+d, mid-ht/2.+d,wd-2.*d,ht-2.*d,if on {(65,19,51)}else{(77,68,92)});
+            let r = ht / 2.0 - geo.s(6.0);
             let cx = if on { x + wd - ht / 2.0 } else { x + ht / 2.0 };
-            c.disc(cx, mid, r, WHITE);
+            c.disc(cx, mid, r, if on {(255,155,214)}else{LILAC});
             c.text_right(geo.x(arrow_right - 78.0), mid, if on { yes_no.0 } else { yes_no.1 }, font, ink);
         }
         Control::Run => {
@@ -2315,6 +2278,8 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     paint_with_hits(v, w, h, None)
 }
 
+mod neon;
+
 /// The picture of `v` for an output `w` x `h`, optionally populating `hits` with
 /// the exact normalized hit-rectangles of every interactive element drawn.
 fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) -> Option<(u32, u32, Vec<[u8; 4]>)> {
@@ -2332,7 +2297,7 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
     let alpha = (255.0 * (1.0 - f32::from(v.see) / 100.0)).round().max(1.0) as u8;
     let left = geo.x(0.0).max(0.0) as usize;
     let right = (geo.x(1920.0) as usize).min(w as usize);
-    let rail = geo.x(286.0) as usize;
+
     for (y, row) in c.px().chunks_exact_mut(w as usize * 4).enumerate() {
         let inside = (geo.y(0.0)..geo.y(1080.0)).contains(&(y as f32));
         let body = (geo.y(106.0)..geo.y(962.0)).contains(&(y as f32));
@@ -2340,11 +2305,9 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
             let rgba = if !inside || x < left || x >= right {
                 [0, 0, 0, 1]
             } else if !body {
-                [38, 30, 31, alpha]
-            } else if x < rail {
-                [24, 17, 17, alpha]
+                [21, 12, 14, alpha]
             } else {
-                [30, 20, 19, alpha]
+                [25, 14, 16, alpha]
             };
             p.copy_from_slice(&rgba);
         }
@@ -2352,9 +2315,9 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
     let line_t = geo.s(1.5).max(1.0);
     let tab_font = (TITLE_FACE, geo.px(22.0), 600);
     let heading_font = (HEAD_FACE, geo.px(29.0), 600);
-    let label_font = (BODY_FACE, geo.px(24.0), 500);
-    let help_font = (BODY_FACE, geo.px(23.0), 400);
-    let brand = (TITLE_FACE, geo.px(40.0), 900);
+    let label_font = (BODY_FACE, geo.px(29.0), 600);
+    let help_font = (BODY_FACE, geo.px(26.0), 400);
+    let brand = (TITLE_FACE, geo.px(50.0), 900);
     let brand_x = geo.x(34.0);
     c.text(brand_x, geo.y(53.0), "ZON", brand, WHITE);
     let suffix_x = brand_x + c.width("ZON", brand);
@@ -2363,14 +2326,13 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
     let version = c.fitted(version, tab_font, geo.s(108.0));
     let version_x = suffix_x + c.width("X", brand) + geo.s(14.0);
     c.text(version_x, geo.y(57.0), &version, tab_font, DIM);
-    c.text(geo.x(310.0), geo.y(53.0), &v.title, heading_font, WHITE);
-    let page_x = geo.x(310.0) + c.width(&v.title, heading_font) + geo.s(38.0);
-    c.chevron(page_x, geo.y(53.0), geo.s(19.0), true, DIM);
-    c.text(page_x + geo.s(35.0), geo.y(53.0), &v.tabs[v.tab].1, heading_font, IVORY);
+    let title_x = geo.x(960.) - c.width(&v.title, tab_font)/2.;
+    c.text(title_x, geo.y(53.0), &v.title, tab_font, LILAC);
+
     let find_rect = |x0,y0,x1,y1| HitRect::from_px(geo.x(x0), geo.y(y0), geo.x(x1), geo.y(y1), fw_px, fh_px);
-    c.capsule(geo.x(1210.0), geo.y(21.0), geo.s(675.0), geo.s(64.0), (26, 26, 39));
-    let hint = c.fitted(t("look.find"), label_font, geo.s(452.0));
-    c.text(geo.x(1242.0), geo.y(53.0), &hint, label_font, WHITE);
+    c.capsule(geo.x(1210.0), geo.y(21.0), geo.s(675.0), geo.s(64.0), (33, 27, 46));
+    let hint = c.fitted(t("look.find"), tab_font, geo.s(452.0));
+    c.text(geo.x(1242.0), geo.y(53.0), &hint, tab_font, WHITE);
     c.text_right(geo.x(1855.0), geo.y(53.0), "Ctrl + F", tab_font, IVORY);
     if let Some(hm) = hits.as_deref_mut() {
         hm.find = Some(find_rect(1210.0,21.0,1885.0,85.0));
@@ -2386,95 +2348,21 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
             false,
         );
     }
-    let groups = v.tabs.iter().filter(|(group, _)| group.is_some()).count();
-    let step = ((770.0 - 50.0 * groups as f32) / v.tabs.len().max(1) as f32).min(60.0);
-    let mut rail_y = 120.0;
-    for (i, (group, name)) in v.tabs.iter().enumerate() {
-        if let Some(group) = group {
-            let font = (HEAD_FACE, geo.px(19.0), 600);
-            let label = c.fitted(group, font, geo.s(230.0));
-            c.text(geo.x(30.0), geo.y(rail_y + 24.0), &label, font, IVORY);
-            rail_y += 50.0;
-        }
-        let y = geo.y(rail_y);
-        rail_y += step;
-        let bottom = y + geo.s(step - 4.0);
-        let active = i == v.tab;
-        if active {
-            c.rect(
-                geo.x(12.0),
-                y,
-                geo.x(274.0),
-                bottom,
-                PINK,
-                if v.in_category { 0.16 } else { 1.0 },
-                !v.in_category,
-            );
-            c.rect(geo.x(12.0), y, geo.x(17.0), bottom, PINK, 1.0, true);
-        }
-        let mid = (y + bottom) / 2.0;
-        let tab_ink = if active && !v.in_category {
-            INK
-        } else if active {
-            PINK
-        } else {
-            LILAC
-        };
-        let label = c.fitted(name, tab_font, geo.s(228.0));
-        c.text(geo.x(32.0), mid, &label, tab_font, tab_ink);
-        if let Some(hm) = hits.as_deref_mut() {
-            hm.tabs
-                .push((i, HitRect::from_px(geo.x(12.0), y, geo.x(274.0), bottom, fw_px, fh_px)));
-        }
-    }
     let arrows = ("Segoe UI Symbol", geo.px(25.0), 600);
-    c.text(
-        geo.x(35.0),
-        geo.y(922.0),
-        "↑   ↓",
-        arrows,
-        if v.in_category { DIM } else { PINK },
-    );
-    if v.in_category && (v.choosing.is_some() || v.lines.get(v.picked).is_some_and(|l| !matches!(l.control, Control::Browse | Control::Run))) {
-        c.text(geo.x(161.0), geo.y(922.0), "←   →", arrows, PINK);
-    }
-    // The top strip navigates sections while the picker page arrows navigate long lists. Give longer translated names more space.
     let shortcut = if v.sony { "L1 / R1" } else if v.pad { "LB / RB" } else { "Q / E" };
-    let section_font = (HEAD_FACE, geo.px(23.0), 600);
-    let widths: Vec<_> = v.sections.iter().map(|name| c.width(name, section_font) + geo.s(48.0)).collect();
-    let strip_hint = if v.choosing.is_some() || v.sections.len() <= 1 { "" } else { shortcut };
-    let room = geo.s(1560.0) - c.width(strip_hint, tab_font);
-    let total = widths.iter().sum::<f32>().max(1.0);
-    let mut x = geo.x(310.0);
-    let (y0, y1) = (geo.y(113.0), geo.y(185.0));
-    c.rect(geo.x(286.0), geo.y(106.0), geo.x(1920.0), y1, (21, 20, 31), 0.85, false);
-    for (i, (name, width)) in v.sections.iter().zip(widths).enumerate() {
-        let span = width * (room / total).min(1.0) + (room - total).max(0.0) / v.sections.len() as f32;
-        let active = i == v.section;
-        if active {
-            c.rect(x, y0, x + span, y1, PINK, 0.10, false);
-            c.rect(x, y1 - geo.s(4.0), x + span, y1, PINK, 1.0, true);
-        }
-        let label = c.fitted(name, section_font, (span - geo.s(16.0)).max(0.0));
-        let center = x + (span - c.width(&label, section_font)) / 2.0;
-        c.text(center, (y0 + y1) / 2.0, &label, section_font, if active { IVORY } else { LILAC });
-        if let Some(hm) = hits.as_deref_mut() {
-            hm.sections.push((i, HitRect::from_px(x, y0, x + span, y1, fw_px, fh_px)));
-        }
-        x += span;
-    }
-    c.text_right(geo.x(1884.0), (y0 + y1) / 2.0, strip_hint, tab_font, DIM);
-
-    let top = 207.0;
-    let left = 316.0;
-    let right = 1882.0;
+    neon::header(&mut c, geo, v, hits.as_deref_mut(), w, h, shortcut);
+    let grouped = v.cheats || v.quality;
+    let top = if grouped { 388.0 } else { 423.0 };
+    let world = v.cheats && v.section == 0 && v.choosing.is_none();
+    let left = if world { 1110.0 } else if v.quality { 560.0 } else if v.cheats { 430.0 } else { 196.0 };
+    let right = if grouped { 1860.0 } else { 1724.0 };
     let arrow = right - 34.0;
     let yes_no = (t("menu.choice.on"), t("menu.choice.off"));
-    let row_h = if v.cheats && geo.text <= 1.15 { 54.0 } else { 63.0 };
+    let row_h = ((777.0_f32 - top) / v.lines.len().clamp(1, 9) as f32).min(105.0);
     let row_box = row_h - 5.0;
     let rect = |x0, y0, x1, y1| HitRect::from_px(geo.x(x0), geo.y(y0), geo.x(x1), geo.y(y1), fw_px, fh_px);
-    let muted_panel = (32, 32, 45);
-    let focus_panel = (66, 45, 50);
+    let muted_panel = (30, 25, 42);
+    let focus_panel = (72, 26, 62);
     let bottom = 777.0;
     let chooser = v.choosing.filter(|&k| k < v.options.len());
     if let Some(cursor) = chooser {
@@ -2484,38 +2372,39 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
         let count = v.options.len();
         let pages = count.div_ceil(PAGE_SIZE);
         let page = cursor / PAGE_SIZE;
-        let heading = c.fitted(&v.help_title, heading_font, geo.s(1040.0));
-        c.text(geo.x(left), geo.y(244.0), &heading, heading_font, WHITE);
+        let heading = c.fitted(&v.help_title, heading_font, geo.s(865.0));
+        c.text(geo.x(left), geo.y(384.0), &heading, heading_font, WHITE);
         if pages > 1 {
             let progress = format!("{}  /  {}", page + 1, pages);
-            c.text_right(geo.x(right - 97.0), geo.y(244.0), &progress, tab_font, WHITE);
-            c.text_right(geo.x(right - 278.0), geo.y(244.0), shortcut, tab_font, DIM);
-            for (x, action) in [(right - 224.0, PREV_PAGE), (right - 30.0, NEXT_PAGE)] {
-                c.capsule(geo.x(x - 27.0), geo.y(219.0), geo.s(54.0), geo.s(50.0), focus_panel);
-                c.chevron(geo.x(x), geo.y(244.0), geo.s(18.0), action == NEXT_PAGE, PINK);
+            c.text_right(geo.x(right - 97.0), geo.y(384.0), &progress, tab_font, WHITE);
+            c.text_right(geo.x(right - 278.0), geo.y(384.0), shortcut, tab_font, DIM);
+            for (x, action) in [(right - 224.0, PREV_PAGE), (right - 23.0, NEXT_PAGE)] {
+                c.capsule(geo.x(x - 27.0), geo.y(358.0), geo.s(54.0), geo.s(50.0), focus_panel);
+                c.chevron(geo.x(x), geo.y(384.0), geo.s(18.0), action == NEXT_PAGE, PINK);
                 if let Some(hm) = hits.as_deref_mut() {
-                    hm.pages.push((action, rect(x - 30.0, 215.0, x + 30.0, 273.0)));
+                    hm.pages.push((action, rect(x - 23.0, 354.0, x + 23.0, 413.0)));
                 }
             }
         } else {
-            c.text_right(geo.x(right), geo.y(244.0), &v.words.options, tab_font, DIM);
+            c.text_right(geo.x(right), geo.y(384.0), &v.words.options, tab_font, DIM);
         }
         let start = page * PAGE_SIZE;
         let width = if count > 7 { (right - left - 18.0) / 2.0 } else { right - left };
         for (i, (name, current)) in v.options.iter().enumerate().skip(start).take(PAGE_SIZE) {
             let x = left + ((i - start) / 7) as f32 * (width + 18.0);
-            let y = 287.0 + ((i - start) % 7) as f32 * 68.0;
+            let y = 420.0 + ((i - start) % 7) as f32 * 51.0;
             let focused = i == cursor;
-            let ink = if focused { INK } else if *current { IVORY } else { WHITE };
-            c.rect(geo.x(x), geo.y(y), geo.x(x + width), geo.y(y + 61.0), if focused { PINK } else { muted_panel }, 1.0, true);
+            let ink = if focused { WHITE } else if *current { IVORY } else { WHITE };
+            c.rect(geo.x(x), geo.y(y), geo.x(x + width), geo.y(y + 47.0), if focused { focus_panel } else { muted_panel }, 1.0, true);
+            if focused { neon::outline(&mut c, geo, x, y, x + width, y + 47.0); }
             let font = (BODY_FACE, geo.px(24.0), if focused { 700 } else { 500 });
             let text = c.fitted(name, font, geo.s(width - 96.0));
-            c.text(geo.x(x + 24.0), geo.y(y + 30.0), &text, font, ink);
+            c.text(geo.x(x + 24.0), geo.y(y + 23.0), &text, font, ink);
             if *current {
-                c.text_right(geo.x(x + width - 25.0), geo.y(y + 30.0), "✓", arrows, ink);
+                c.text_right(geo.x(x + width - 25.0), geo.y(y + 23.0), "✓", arrows, ink);
             }
             if let Some(hm) = hits.as_deref_mut() {
-                hm.options.push((i, rect(x, y, x + width, y + 61.0)));
+                hm.options.push((i, rect(x, y, x + width, y + 47.0)));
             }
         }
     } else {
@@ -2526,12 +2415,12 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
             let mid = geo.y(y + row_box * 0.5);
             let picked = v.in_category && i == v.picked;
             let ink = if line.dim { DIM } else { WHITE };
-            c.rect(geo.x(left), geo.y(y), geo.x(right), geo.y(y + row_box), if picked { focus_panel } else { muted_panel }, 0.96, false);
+            c.rect(geo.x(left), geo.y(y + row_box), geo.x(right), geo.y(y + row_box + 1.5), WHITE, 0.14, false);
             if picked {
-                c.rect(geo.x(left), geo.y(y), geo.x(left + 6.0), geo.y(y + row_box), PINK, 1.0, true);
+                neon::outline(&mut c, geo, left, y, right, y + row_box);
             }
-            let font = if picked { (BODY_FACE, geo.px(24.0), 700) } else { label_font };
-            let name = c.fitted(&line.label, font, geo.s(818.0));
+            let font = label_font;
+            let name = c.fitted(&line.label, font, geo.s(if world { 355.0 } else { 765.0 }));
             c.text(geo.x(left + 26.0), mid, &name, font, ink);
             let end = geo.x(left + 26.0) + c.width(&name, font);
             if line.pending { c.disc(end + geo.s(12.0), mid, geo.s(4.0), PINK); }
@@ -2554,6 +2443,7 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
         }
     }
 
+    let left = if v.quality { 560.0 } else if v.cheats { 430.0 } else { 196.0 };
     // One persistent help area keeps descriptions and timing beside the focused setting.
     c.rect(geo.x(left), geo.y(bottom + 8.0), geo.x(right), geo.y(bottom + 10.0), WHITE, 0.18, false);
     let tag = v.timing.unwrap_or("");
@@ -2581,8 +2471,8 @@ fn paint_with_hits(v: &View, w: u32, h: u32, mut hits: Option<&mut LookHitMap>) 
     c.text(geo.x(left), geo.y(932.0), &note, font, LILAC);
 
     // The foot: what the menu says, and the buttons.
-    let foot_mid = geo.y(1036.0);
-    let foot_px = geo.px(24.0);
+    let foot_mid = geo.y(1024.0);
+    let foot_px = geo.px(25.0);
     let foot_half_h = geo.s(24.0) * geo.text;
     let mut right = geo.x(1884.0);
     for (word, key) in v.words.buttons.iter().rev() {
@@ -2768,55 +2658,19 @@ mod tests {
     }
 
     #[test]
-    fn tabs_place_every_option_including_fallbacks() {
-        let opts = larp_game::settings::SETTINGS
-            .iter()
-            .map(|def| super::super::Opt {
-                def,
-                wanted: None,
-                running: None,
-                queued: None,
-                title: None,
-                launch: None, env: None,
-            })
-            .collect();
-        let s = State {
-            path: std::path::PathBuf::new(),
-            file: super::super::file::File::parse(""),
-            opts,
-            menu: super::super::menu::Menu::default(),
-            manager: None,
-            live: false,
-            applied: false,
-        };
-        let built = tabs(&s);
-        let mut placed_indices = Vec::new();
-        let mut fallback_other = Vec::new();
-        for t in &built {
-            for sec in &t.sections {
-                for item in &sec.items {
-                    if let Item::Opt(o) | Item::Action(o, 0) = *item {
-                        if matches!(*item, Item::Action(..)) && s.opts[o].def.key == "wanted" {
-                            continue; // Shortcut, counted under its picker.
-                        }
-                        placed_indices.push(o);
-                        if sec.title == "look.section.other" {
-                            fallback_other.push(s.opts[o].def.key);
-                        }
+    fn quality_tab_lists_every_experimental_setting_once() {
+        let s = preview_state();
+        let mut visible = 0;
+        for page in tabs(&s) {
+            for item in rows(&page) {
+                if let Item::Opt(i) | Item::Action(i, _) = item {
+                    if s.opts[i].def.page == Page::Untested {
+                        assert_eq!(page.name, "look.tab.quality");
+                        visible += 1;
                     }
                 }
             }
         }
-        // World options are placed only while the world page is on.
-        let placeable = larp_game::settings::SETTINGS
-            .iter()
-            .filter(|d| d.page != Page::World || crate::world::enabled())
-            .count();
-        assert_eq!(placed_indices.len(), placeable);
-        assert!(
-            fallback_other.iter().all(|&k| matches!(k, "hud_placement" | "hud_scale")),
-            "unexpected setting fell back to look.section.other: {fallback_other:?}"
-        );
         let explicit_untested_count: usize = UNTESTED_LAYOUT
             .iter()
             .flat_map(|(_, sections)| sections.iter())
@@ -2828,6 +2682,7 @@ mod tests {
             .filter(|def| def.page == Page::Untested)
             .count();
         assert_eq!(explicit_untested_count, total_untested);
+        assert_eq!(visible, total_untested);
     }
 
     #[test]
@@ -2875,18 +2730,14 @@ mod tests {
     }
 
     #[test]
-    fn the_display_tab_has_the_hdr_and_screen_effect_rows_and_each_is_an_option() {
-        let display = LAYOUT.iter().find(|(tab, _)| *tab == "look.tab.display").expect("display tab");
-        let section = |title: &str| display.1.iter().find(|(t, _)| *t == title).map(|(_, keys)| *keys);
-        assert_eq!(section("look.section.image"), Some(&["gamma", "exposure", "hdr", "hdr_paper_white", "hdr_peak_nits"][..]));
-        assert_eq!(section("look.section.effects"), Some(&["vignette", "film_grain", "lens_flares", "depth_of_field", "dark_edges",
-            "motion_blur", "motion_blur_limit", "motion_blur_scale"][..]));
-        for key in ["hdr", "hdr_paper_white", "hdr_peak_nits", "vignette", "film_grain", "lens_flares", "motion_blur"] {
-            assert!(larp_game::settings::SETTINGS.iter().any(|s| s.key == key), "{key} is no option");
-            assert!(
-                LAYOUT.iter().flat_map(|(_, sections)| sections.iter()).any(|(_, keys)| keys.contains(&key)),
-                "{key} has no row"
-            );
+    fn launcher_only_settings_cannot_be_found_from_f10() {
+        let s = preview_state();
+        assert_eq!(LAYOUT.iter().map(|t| t.0).collect::<Vec<_>>(), ["look.section.pad","look.section.mouse","look.section.camera","look.tab.hud","look.tab.graphics","look.tab.quality","look.tab.cheats"]);
+        let results = find_rows(&s, "frame generation".into()).results;
+        assert_eq!(results.len(), 2);
+        assert!(results.iter().all(|d| tabs(&s)[d.tab].name == "look.tab.graphics"));
+        for term in ["gamma","shader math","upscaler mode","window mode"] {
+            assert!(find_rows(&s, term.into()).results.is_empty(), "{term}");
         }
     }
 
@@ -2894,7 +2745,7 @@ mod tests {
     fn controls_tab_includes_keyboard_driving_toggle() {
         let controls = LAYOUT
             .iter()
-            .find(|(tab, _)| *tab == "look.tab.controls")
+            .find(|(tab, _)| *tab == "look.section.mouse")
             .expect("controls tab");
         assert!(
             controls
@@ -2918,19 +2769,14 @@ mod tests {
             applied: false,
         };
         s.menu.look.in_category = true;
-        s.menu.look.tab = tabs(&s).iter().position(|t| t.name == "look.tab.system").unwrap();
+        s.menu.look.tab = tabs(&s).iter().position(|t| t.name == "look.tab.hud").unwrap();
         menu::set_value(&mut s, "text", Some(TEXTS[1].0));
         menu::set_see(&mut s, 60);
         act_on(&mut s, RESET_ALL);
         act_on(&mut s, CONFIRM);
         assert_eq!(text_size(&s).0, TEXTS[0].0);
         assert_eq!(menu::see(&s), menu::SEE_DEFAULT);
-        // A start option whose default is not its first value.
-        s.menu.look.tab = tabs(&s).iter().position(|t| t.name == "look.tab.hud").unwrap();
-        menu::set_value(&mut s, "panel_scale", Some("50"));
-        act_on(&mut s, RESET_ALL);
-        act_on(&mut s, CONFIRM);
-        assert_eq!(menu::value(&s, "panel_scale"), None);
+
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2944,8 +2790,10 @@ mod tests {
             pending: true,
         };
         View {
+            last_clock: None,
             search: None,
             cheats: false,
+            quality: false,
             timing: None,
             in_category: true,
             sony: false,
@@ -3044,7 +2892,7 @@ mod tests {
     }
 
     #[test]
-    fn cheats_contain_only_session_actions_and_never_hide_saved_settings() {
+    fn cheats_contain_only_session_actions_and_leave_other_pages_intact() {
         let s = preview_state();
         for enabled in [false, true] {
             let pages = catalogue(&s, enabled);
@@ -3065,7 +2913,9 @@ mod tests {
                 }
             }
             for (i, o) in s.opts.iter().enumerate() {
-                assert_eq!(seen.contains(&Item::Opt(i)) || seen.contains(&Item::Action(i, 0)), enabled || o.def.page != Page::World, "{}", o.def.key);
+                let listed = LAYOUT.iter().any(|(_, groups)| groups.iter().any(|(_, keys)| keys.contains(&o.def.key)));
+                assert_eq!(seen.contains(&Item::Opt(i)) || seen.contains(&Item::Action(i, 0)),
+                    match o.def.page { Page::World => enabled, Page::Untested => true, Page::Picture => listed }, "{}", o.def.key);
             }
         }
     }
@@ -3092,8 +2942,12 @@ mod tests {
         let mut s = preview_state();
         for (i, page) in tabs(&s).iter().enumerate() {
             s.menu.look.tab = i;
-            s.menu.look.in_category = false;
+            s.menu.look.in_category = true;
             act_on(&mut s, PREV_PAGE);
+            if page.sections.len() == 1 {
+                assert_eq!(s.menu.look.tab, (i + tabs(&s).len() - 1) % tabs(&s).len());
+                continue;
+            }
             assert!(s.menu.look.in_category);
             assert_eq!(view(&s).section, page.sections.len() - 1);
             let mut start = 0;
@@ -3165,24 +3019,24 @@ mod tests {
         let start = s.file.text();
         let search = search_keys(&s, &[0x11,0x46], &[0x11]);
         assert!(update_search(&mut s, search));
-        for key in b"FRAME G" {
+        for key in b"HUD S" {
             let update = search_keys(&s, &[*key], &[]);
             assert!(update_search(&mut s, update));
             assert!(search_keys(&s, &[*key], &[*key]).is_none());
         }
-        assert_eq!(s.menu.look.search.as_ref().unwrap().query, "frame g");
+        assert_eq!(s.menu.look.search.as_ref().unwrap().query, "hud s");
         assert!(!s.menu.look.search.as_ref().unwrap().results.is_empty());
         act_on(&mut s, BACK);
         assert!(s.menu.look.search.is_none());
         assert_eq!(s.menu.look.tab, 0);
-        s.menu.look.search = Some(find_rows(&s, "frame generation method".into()));
+        s.menu.look.search = Some(find_rows(&s, "hud scale".into()));
         let mut hits = LookHitMap::default();
         paint_with_hits(&view(&s), 1280,720,Some(&mut hits)).unwrap();
         assert!(!hits.results.is_empty() && hits.rows.is_empty() && hits.tabs.is_empty());
         act_on(&mut s, CONFIRM);
         let page = s.menu.look.tab;
         assert!(matches!(rows(&tabs(&s)[page])[s.menu.look.row[page]], Item::Opt(i)
-            if s.opts[i].def.key == "frame_generator"));
+            if s.opts[i].def.key == "hud_scale"));
         assert_eq!(s.file.text(),start);
     }
 
@@ -3272,9 +3126,38 @@ mod tests {
         for (i,page) in all.iter().enumerate() {
             if UNTESTED_LAYOUT.iter().any(|(key,_)| *key == page.name) {
                 s.menu.look.tab = i;
-                assert!(view(&s).notes[0].starts_with("Warning!"));
+                assert!(view(&s).foot_note.unwrap().contains("own risk"));
             }
         }
+    }
+
+    #[test]
+    fn quality_reset_keeps_other_tabs_and_backs_up_the_whole_page() {
+        let mut s = preview_state();
+        let dir = std::env::temp_dir().join(format!("zonx-quality-reset-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        s.path = dir.join("settings.ini");
+        let original = s.file.text();
+        std::fs::write(&s.path, &original).unwrap();
+        let pages = tabs(&s);
+        let tab = pages.iter().position(|p| p.name == "look.tab.quality").unwrap();
+        s.menu.look.tab = tab;
+        s.menu.look.in_category = true;
+        s.menu.look.row = vec![0; pages.len()];
+        let index = |key| s.opts.iter().position(|o| o.def.key == key).unwrap();
+        let (trees, water, gamma) = (index("tree_quality"), index("water_quality"), index("gamma"));
+        menu::change_many(&mut s, &[(trees, Some(2)), (water, Some(1)), (gamma, Some(3))]);
+        let before = std::fs::read(&s.path).unwrap();
+        act_on(&mut s, RESET_ALL);
+        assert!(s.menu.look.ask_reset);
+        assert_eq!(std::fs::read(&s.path).unwrap(), before);
+        act_on(&mut s, CONFIRM);
+        assert_eq!(std::fs::read(dir.join("settings.ini.bak")).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(dir.join("settings.before-advanced.ini")).unwrap(), original);
+        let after = std::fs::read_to_string(&s.path).unwrap();
+        assert!(after.contains("tree_quality = default") && after.contains("water_quality = default"));
+        assert_eq!(s.opts[gamma].wanted, Some(3));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -3355,9 +3238,9 @@ mod tests {
 
             let expected_rows: Vec<_> = v.lines.iter().take(9).enumerate()
                 .map(|(i, line)| (i, line.control, line.values.len())).collect();
-            assert_eq!(hits.sections.len(), all_tabs[tab_idx].sections.len());
+            assert_eq!(hits.sections.len(), if v.cheats || v.quality { all_tabs[tab_idx].sections.len() } else { 0 });
             for pair in hits.sections.windows(2) {
-                assert!(pair[0].1.x1 <= pair[1].1.x0);
+                assert!(pair[0].1.y1 <= pair[1].1.y0);
             }
             assert!(
                 !expected_rows.is_empty(),
@@ -3411,7 +3294,7 @@ mod tests {
             );
             assert_eq!(hits.tabs.len(), v.tabs.len());
             for w_pair in hits.tabs.windows(2) {
-                assert!(w_pair[0].1.y1 <= w_pair[1].1.y0 + 1e-4, "tab {tab_idx} sidebar rects overlap");
+                assert!(w_pair[0].1.x1 <= w_pair[1].1.x0 + 1e-4, "tab {tab_idx} sidebar rects overlap");
             }
             assert_eq!(hits.foot_buttons.len(), 2, "tab {tab_idx} footer button count");
         }

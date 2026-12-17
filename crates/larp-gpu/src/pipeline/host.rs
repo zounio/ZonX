@@ -37,6 +37,9 @@ pub(crate) struct GraphicsState {
     pub(crate) topology: D3D12_PRIMITIVE_TOPOLOGY_TYPE,
     pub(crate) targets: D3D12_RT_FORMAT_ARRAY,
     depth_format: DXGI_FORMAT,
+    /// The title's depth format was a 16-bit one, which the host keeps in a
+    /// 24-bit stand-in ([`scale_depth_bias`]).
+    dsv_was_d16: bool,
     samples: DXGI_SAMPLE_DESC,
 }
 
@@ -94,6 +97,7 @@ impl Default for GraphicsState {
             topology: D3D12_PRIMITIVE_TOPOLOGY_TYPE_UNDEFINED,
             targets: D3D12_RT_FORMAT_ARRAY::default(),
             depth_format: DXGI_FORMAT_UNKNOWN,
+            dsv_was_d16: false,
             samples: DXGI_SAMPLE_DESC {
                 Count: 1,
                 Quality: 0,
@@ -161,7 +165,35 @@ fn host_blend(blend: &D3D12_BLEND_DESC, targets: &D3D12_RT_FORMAT_ARRAY) -> D3D1
     host
 }
 
+/// `LARP_D16_BIAS=0` hands the host the console's 16-bit depth bias unscaled,
+/// as before (on by default). From VIctory Bogdy (ByBogdy/victory-bogdy
+/// engine V2.3, GPL-3.0).
+fn d16_bias_fix() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("LARP_D16_BIAS").is_ok_and(|v| matches!(v.trim(), "0" | "off")))
+}
+
+/// A title's constant depth bias as the host takes it. On a UNORM depth
+/// buffer D3D12 applies `DepthBias * 2^-bits`: the console's 16-bit depth
+/// formats (118 to 120) have 24-bit stand-ins on the host
+/// (`crate::resource::pc_format`), where the same bias is 2^8 times too
+/// small (shadow acne), so it is scaled by 256. The slope-scaled bias and
+/// the clamp are in depth units and stay as they are.
+///
+/// The pipeline's description (its key and blob name) keeps the title's
+/// value: a blob made before carries the unscaled bias, which the host
+/// refuses for the scaled description, and the pipeline is made again and
+/// its entry replaced once (`super::blobs::pipeline`).
+fn scale_depth_bias(bias: i32, dsv_was_d16: bool) -> i32 {
+    if dsv_was_d16 { bias.saturating_mul(256) } else { bias }
+}
+
 impl GraphicsState {
+    /// The title's rasterizer state as the host takes it ([`scale_depth_bias`]).
+    fn host_rasterizer(&self) -> D3D12_RASTERIZER_DESC {
+        D3D12_RASTERIZER_DESC { DepthBias: scale_depth_bias(self.rasterizer.DepthBias, self.dsv_was_d16), ..self.rasterizer }
+    }
+
     /// Whether a draw can set the quad sample mask with this pipeline (the
     /// title's dithered fade-in, `super::quad_pipeline`): depth-tested,
     /// depth format 20, triangles, one sample. Every quad mask variant seen
@@ -245,6 +277,7 @@ impl GraphicsState {
                 }
                 16 => {
                     let f = data.cast::<u32>().read_unaligned();
+                    self.dsv_was_d16 = matches!(f, 118..=120) && d16_bias_fix();
                     self.depth_format = DXGI_FORMAT(crate::resource::pc_format(f) as i32);
                 }
                 17 => self.samples = data.cast::<DXGI_SAMPLE_DESC>().read_unaligned(),
@@ -1032,7 +1065,7 @@ impl HostPipeline {
             }),
             BlendState: host_blend(&g.blend, &g.targets),
             SampleMask: sample_mask,
-            RasterizerState: g.rasterizer,
+            RasterizerState: g.host_rasterizer(),
             DepthStencilState: g.depth,
             InputLayout: D3D12_INPUT_LAYOUT_DESC {
                 pInputElementDescs: g.inputs.as_ptr(),
@@ -1131,7 +1164,7 @@ impl HostPipeline {
             alpha_blend,
             card_name: std::sync::OnceLock::new(),
             state: {
-                let (d, r, b) = (&g.depth, &g.rasterizer, &g.blend.RenderTarget[0]);
+                let (d, r, b) = (&g.depth, &g.host_rasterizer(), &g.blend.RenderTarget[0]);
                 let face = |f: &D3D12_DEPTH_STENCILOP_DESC| {
                     format!(
                         "fail {} depth-fail {} pass {} func {}",
@@ -1822,4 +1855,13 @@ mod quad_mask_tests {
         // Topology undefined and no depth format: not prewarmed.
         assert!(!GraphicsState::default().takes_quad_mask());
     }
+}
+
+#[test]
+fn d16_constant_bias_tracks_precision_and_saturates() {
+    assert_eq!(scale_depth_bias(3, false), 3);
+    assert_eq!(scale_depth_bias(-2, true), -512);
+    assert_eq!(scale_depth_bias(3, true), 768);
+    assert_eq!(scale_depth_bias(i32::MAX, true), i32::MAX);
+    assert_eq!(scale_depth_bias(i32::MIN, true), i32::MIN);
 }

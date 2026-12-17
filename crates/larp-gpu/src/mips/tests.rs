@@ -382,3 +382,39 @@ fn streamed_mip_publication_requires_inherited_pairs() {
         ),
     );
 }
+
+#[test]
+fn spare_oldest_gives_second_chance_and_terminates() {
+    use std::collections::BTreeMap;
+    assert!(keep_returns_for(None));
+    assert!(keep_returns_for(Some("1")));
+    assert!(!keep_returns_for(Some("0")));
+
+    let mut kept = BTreeMap::from([(1u64, "a"), (2, "b"), (3, "c")]);
+    let mut chances = std::collections::HashMap::from([("a", true), ("b", false), ("c", true)]);
+    let mut tick = 3u64;
+    let moved = spare_oldest(&mut kept, &mut tick, |&name, _| {
+        let c = chances.get_mut(name).unwrap();
+        if *c {
+            *c = false;
+            true
+        } else {
+            false
+        }
+    });
+    assert_eq!(moved, 1);
+    assert_eq!(kept.first_key_value().map(|(&k, &v)| (k, v)), Some((2, "b")));
+    assert_eq!(kept.last_key_value().map(|(&k, &v)| (k, v)), Some((4, "a")));
+    assert!(!chances["a"]);
+}
+
+#[test]
+fn spare_oldest_all_hot_still_allows_eviction() {
+    let mut kept = std::collections::BTreeMap::from([(1, "a"), (2, "b")]);
+    let mut tick = 2;
+    assert_eq!(spare_oldest(&mut kept, &mut tick, |_, _| true), 2);
+    assert_eq!(kept.pop_first(), Some((3, "a")));
+    assert_eq!(kept.pop_first(), Some((4, "b")));
+    assert_eq!(tick, 4);
+    assert_eq!(spare_oldest(&mut kept, &mut tick, |_, _| true), 0);
+}

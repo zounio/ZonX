@@ -151,6 +151,10 @@ static KEYBOARD_DRIVING: AtomicBool = AtomicBool::new(false);
 static MAP_RELEASED: AtomicBool = AtomicBool::new(false);
 /// The capture was let go because a pause / shop / modal menu opened; taken back when it closes.
 static MENU_RELEASED: AtomicBool = AtomicBool::new(false);
+/// A menu can show its arrow before the first gameplay click ever captured the mouse.
+/// Hide just that client arrow on return, without warping an uncaptured pointer.
+static MENU_POINTER: AtomicBool = AtomicBool::new(false);
+static MANUAL_RELEASE: AtomicBool = AtomicBool::new(false);
 /// Cached pause/shop/modal flag updated every 8 ms poll.
 static MENU_OPEN_HINT: AtomicBool = AtomicBool::new(false);
 /// Capture handoff across the F10 settings menu open/close lifecycle (matching
@@ -2456,6 +2460,13 @@ fn foreground_client_cursor(message: u32, lparam: isize, foreground: bool) -> bo
     message == wm::WM_SETCURSOR && foreground && (lparam as u16) == wm::HTCLIENT as u16
 }
 
+#[cfg(windows)]
+fn resume_capture(message: u32, client_refresh: bool, foreground: bool, in_ui: bool, released: bool) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    released && !in_ui && foreground
+        && (client_refresh || matches!(message, wm::WM_MOUSEMOVE | wm::WM_INPUT))
+}
+
 /// Normalized client coordinates `(nx, ny)` in `[0..=1]` for mouse messages
 /// whose `lparam` carries client-area `(x, y)` pixels.
 ///
@@ -2557,6 +2568,7 @@ pub fn handle_window_message(
     // sessions. GameInput polls the physical keyboard independently of maps_keys.
     let menu_open = crate::settings::is_open();
     if menu_open {
+        MENU_POINTER.store(true, Ordering::Relaxed);
         clear_menu_mouse();
         if CAPTURED.load(Ordering::Relaxed) {
             set_capture(hwnd, false);
@@ -2624,6 +2636,17 @@ pub fn handle_window_message(
     {
         super::prompt_mouse_activity();
     }
+    let title_menu = MENU_OPEN_HINT.load(Ordering::Relaxed);
+    let in_ui = menu_open || title_menu || on_map;
+    if title_menu || on_map {
+        MENU_POINTER.store(true, Ordering::Relaxed);
+    }
+    let released = MAP_RELEASED.load(Ordering::Relaxed)
+        || MENU_RELEASED.load(Ordering::Relaxed)
+        || MENU_CAPTURE.load(Ordering::Relaxed) == MENU_CAP_OPEN;
+    let foreground = (released || message == wm::WM_SETCURSOR)
+        && ((cfg!(test) && hwnd.is_null()) || (!hwnd.is_null() && unsafe { wm::GetForegroundWindow() == hwnd }));
+    let client_refresh = foreground_client_cursor(message, lparam, foreground);
     if on_map {
         let route = map_route(crate::mapmouse::wheel_only(), message);
         if route.let_go && CAPTURED.load(Ordering::Relaxed) {
@@ -2634,32 +2657,16 @@ pub fn handle_window_message(
             crate::mapmouse::on_message(hwnd, message, wparam, lparam);
             return false;
         }
-    } else if (MAP_RELEASED.load(Ordering::Relaxed)
-        || MENU_CAPTURE.load(Ordering::Relaxed) == MENU_CAP_OPEN)
-        && !MENU_OPEN_HINT.load(Ordering::Relaxed)
-        && matches!(message, wm::WM_MOUSEMOVE | wm::WM_INPUT)
-        && !menu_open
-    {
+    } else if title_menu {
+        if CAPTURED.load(Ordering::Relaxed) {
+            set_capture(hwnd, false);
+            MENU_RELEASED.store(true, Ordering::Relaxed);
+        }
+    } else if resume_capture(message, client_refresh, foreground, in_ui, released) {
         MAP_RELEASED.store(false, Ordering::Relaxed);
         MENU_RELEASED.store(false, Ordering::Relaxed);
         MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
         set_capture(hwnd, true);
-    }
-
-    if !on_map {
-        if MENU_OPEN_HINT.load(Ordering::Relaxed) {
-            if CAPTURED.load(Ordering::Relaxed) {
-                set_capture(hwnd, false);
-                MENU_RELEASED.store(true, Ordering::Relaxed);
-            }
-        } else if MENU_RELEASED.load(Ordering::Relaxed)
-            && !MAP_RELEASED.load(Ordering::Relaxed)
-            && matches!(message, wm::WM_MOUSEMOVE | wm::WM_INPUT)
-            && !menu_open
-        {
-            MENU_RELEASED.store(false, Ordering::Relaxed);
-            set_capture(hwnd, true);
-        }
     }
 
     if !on_map
@@ -2681,6 +2688,7 @@ pub fn handle_window_message(
             false
         }
         wm::WM_KILLFOCUS => {
+            MENU_POINTER.store(false, Ordering::Relaxed);
             MAP_RELEASED.store(false, Ordering::Relaxed);
             MENU_RELEASED.store(false, Ordering::Relaxed);
             MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
@@ -2692,6 +2700,7 @@ pub fn handle_window_message(
         }
         wm::WM_ACTIVATE => {
             if (wparam & 0xFFFF) == 0 {
+                MENU_POINTER.store(false, Ordering::Relaxed);
                 MAP_RELEASED.store(false, Ordering::Relaxed);
                 MENU_RELEASED.store(false, Ordering::Relaxed);
                 MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
@@ -2705,14 +2714,20 @@ pub fn handle_window_message(
             false
         }
         wm::WM_SETCURSOR => {
-            if CAPTURED.load(Ordering::Relaxed) && (lparam & 0xFFFF) == wm::HTCLIENT as isize {
+            if client_refresh && (CAPTURED.load(Ordering::Relaxed)
+                || (!in_ui && MENU_POINTER.load(Ordering::Relaxed) && !MANUAL_RELEASE.load(Ordering::Relaxed))) {
                 unsafe { wm::SetCursor(std::ptr::null_mut()) };
+                return true;
+            }
+            if client_refresh && in_ui {
+                unsafe { wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW)) };
                 return true;
             }
             false
         }
         wm::WM_LBUTTONDOWN => {
-            if !CAPTURED.load(Ordering::Relaxed) && super::maps_keys() && !MENU_OPEN_HINT.load(Ordering::Relaxed) {
+            if !CAPTURED.load(Ordering::Relaxed) && super::maps_keys() && !in_ui {
+                MANUAL_RELEASE.store(false, Ordering::Relaxed);
                 MENU_RELEASED.store(false, Ordering::Relaxed);
                 MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
                 set_capture(hwnd, true);
@@ -2805,9 +2820,11 @@ pub fn handle_window_message(
                     tracing::info!(active = next, "mouse: force on-foot mode toggled (F5)");
                     return true;
                 } else if wparam == 0x75 /* VK_F6 */ {
+                    MAP_RELEASED.store(false, Ordering::Relaxed);
                     MENU_RELEASED.store(false, Ordering::Relaxed);
                     MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
                     let next = !CAPTURED.load(Ordering::Relaxed);
+                    MANUAL_RELEASE.store(!next, Ordering::Relaxed);
                     set_capture(hwnd, next);
                     return true;
                 } else if wparam == 0x77 /* VK_F8 */
@@ -3460,20 +3477,32 @@ fn ijkl_right_stick(keys: &[KeyState], flying: bool, flight: &FlightBinds) -> (f
     normalize_unit_circle(axis(b'L') - axis(b'J'), axis(b'I') - axis(b'K'))
 }
 
+/// Post a cursor refresh on transitions even if the player never moves the mouse.
+/// ShowCursor and ClipCursor stay on the window thread.
+pub(super) fn poll_cursor_menus() -> (bool, bool, bool) {
+    let settings_open = crate::settings::is_open();
+    let map_open = crate::mapmouse::is_map_active();
+    let map_changed = MAP_OPEN_HINT.swap(map_open, Ordering::Relaxed) != map_open;
+    let title_menu = crate::mousehook::is_menu_or_paused();
+    let menu_changed = MENU_OPEN_HINT.swap(title_menu, Ordering::Relaxed) != title_menu;
+    if menu_changed || map_open || settings_open {
+        clear_menu_mouse();
+    }
+    LAST_MAP_POLL_US.store(super::now(), Ordering::Release);
+    #[cfg(windows)]
+    if menu_changed || map_changed {
+        refresh_menu_cursor();
+    }
+    (settings_open, map_open, title_menu)
+}
+
 /// Builds a `PadState` from PC Mouse & Keyboard when `LARP_CONTROLS=mnk` or mouse is captured.
 pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     let cfg = load_config();
 
     let direct_active = crate::mousehook::active();
+    let (settings_open, map_open, title_menu) = poll_cursor_menus();
     let captured = CAPTURED.load(Ordering::Relaxed);
-    let settings_open = crate::settings::is_open();
-    let map_open = crate::mapmouse::is_map_active();
-    MAP_OPEN_HINT.store(map_open, Ordering::Relaxed);
-    let title_menu = crate::mousehook::is_menu_or_paused();
-    if MENU_OPEN_HINT.swap(title_menu, Ordering::Relaxed) != title_menu || map_open || settings_open {
-        clear_menu_mouse();
-    }
-    LAST_MAP_POLL_US.store(super::now(), Ordering::Release);
     let wheel_open = crate::mousehook::refresh_radial_wheel_cache();
 
     let mb = if captured && !settings_open {
@@ -3841,6 +3870,18 @@ mod tests {
         assert!(!foreground_client_cursor(wm::WM_SETCURSOR, wm::HTLEFT as isize, true));
         assert!(!foreground_client_cursor(wm::WM_SETCURSOR, wm::HTCLIENT as isize, false));
         assert!(!foreground_client_cursor(wm::WM_MOUSEMOVE, wm::HTCLIENT as isize, true));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn cursor_refresh_resumes_play_without_motion_only_after_the_last_menu_closes() {
+        use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+        assert!(resume_capture(wm::WM_SETCURSOR, true, true, false, true));
+        assert!(!resume_capture(wm::WM_SETCURSOR, true, true, true, true));
+        assert!(!resume_capture(wm::WM_SETCURSOR, true, true, false, false));
+        assert!(!resume_capture(wm::WM_SETCURSOR, false, true, false, true));
+        assert!(!resume_capture(wm::WM_INPUT, false, false, false, true));
+        assert!(resume_capture(wm::WM_MOUSEMOVE, false, true, false, true));
     }
 
     fn ks(vk: u8) -> KeyState {

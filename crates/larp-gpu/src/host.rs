@@ -3364,8 +3364,8 @@ pub(crate) fn tier_text(tier: i32) -> String {
     format!("{}.{}", tier / 10, tier % 10)
 }
 
-/// Where the GPUs larp supports are listed.
-const SUPPORTED_GPUS: &str = "https://github.com/larpcity/larp/blob/main/docs/troubleshooting-and-crashes.md";
+/// The offline guide ships with every ZonX installation.
+const SUPPORTED_GPUS: &str = "see GPU support in the ZonX README.txt";
 
 /// Under Wine/Proton the tier is vkd3d-proton's answer, which settings can
 /// lower on a capable card.
@@ -3685,6 +3685,11 @@ fn create() -> windows::core::Result<Host> {
             Type: D3D12_COMMAND_LIST_TYPE_COPY,
             ..Default::default()
         })?;
+        if dred_on() {
+            name(&queue, || "ZonX graphics".into());
+            name(&compute, || "ZonX compute".into());
+            name(&copy_queue, || "ZonX copy".into());
+        }
         let copy_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         let tiles_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         let event = CreateEventW(None, false, false, None)?;
@@ -3701,10 +3706,11 @@ fn create() -> windows::core::Result<Host> {
         let rdna = is_amd && o1.WaveLaneCountMin == 32 && o1.WaveLaneCountMax == 64;
         larp_shader::emit::set_host_rdna(rdna);
         if rdna {
+            let forms = larp_shader::emit::host_rdna_float();
+            let shader_math = if forms & larp_shader::emit::rdna::LEGACY_PLAIN != 0 { "Advanced" } else { "Normal" };
             tracing::info!(
-                forms = larp_shader::emit::host_rdna_float(),
-                "host device: AMD RDNA float forms {:#x} of 0xf (LARP_RDNA_FLOAT; 0xd = the exact ones, the default)",
-                larp_shader::emit::host_rdna_float()
+                forms,
+                "host device: AMD RDNA float forms {forms:#x} (LARP_RDNA_FLOAT), shader math {shader_math}"
             );
         }
         if is_amd {
@@ -4274,11 +4280,169 @@ float plane(float4 p : SV_Position) : SV_Depth {
 }
 "#;
 
-/// Views of twins the pass reads, in a heap of ours used as a ring.
-/// shortcut: a view must last until its list has run; with a pass for
-/// each command that writes a twin of a depth plane (a handful a frame)
-/// the ring is far from coming round.
+/// Views of twins the pass reads in its primary shader-visible heap.
+/// Slots are leased per recording (`PlaneSlotPool` / `PlaneSlotsLease`)
+/// and returned only after GPU completion via `Deferred::clear` + `retire`;
+/// if all `PLANE_VIEWS` primary slots are in flight, remaining subresources
+/// spill to an on-demand overflow descriptor heap held by the same lease so
+/// no mip or slice is ever skipped.
 const PLANE_VIEWS: u32 = 256;
+
+/// Overflow fallback counters for [`record_plane_pass`]:
+/// `[0]` overflow heaps allocated, `[1]` subresource draws served via overflow.
+static PLANE_OVERFLOW: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// On-demand shader-visible descriptor heap allocated when all
+/// [`PLANE_VIEWS`] primary slots are still in flight.
+struct PlaneOverflowHeap {
+    heap: ID3D12DescriptorHeap,
+    cpu: usize,
+    gpu: u64,
+    #[cfg(feature = "diagnostics")]
+    step: u32,
+    #[cfg(feature = "diagnostics")]
+    count: u32,
+}
+
+// SAFETY: D3D12 descriptor heaps are free-threaded COM interfaces.
+unsafe impl Send for PlaneOverflowHeap {}
+
+#[cfg(feature = "diagnostics")]
+impl Drop for PlaneOverflowHeap {
+    fn drop(&mut self) {
+        for i in 0..self.count {
+            let cpu = D3D12_CPU_DESCRIPTOR_HANDLE {
+                ptr: self.cpu + (u64::from(i) * u64::from(self.step)) as usize,
+            };
+            crate::shows::wrote(cpu, None, "a pass's overflow heap was retired");
+        }
+    }
+}
+
+/// Pool of primary descriptor slot indices (`0..capacity`) for [`PlanePass`].
+///
+/// Slots handed out through [`PlaneSlotPool::acquire_plan`] stay reserved until
+/// their [`PlaneSlotsLease`] is dropped (via `Deferred::clear` or list drop)
+/// and retired past any in-flight host GPU submission ([`retire`]).
+struct PlaneSlotPool {
+    capacity: u32,
+    free: Mutex<std::collections::VecDeque<u32>>,
+}
+
+impl PlaneSlotPool {
+    fn new(capacity: u32) -> Self {
+        Self {
+            capacity,
+            free: Mutex::new((0..capacity).collect()),
+        }
+    }
+
+    /// Takes up to `count` free primary slot indices under a single short lock
+    /// and releases the lock immediately before returning.
+    fn take_up_to(&self, count: usize) -> Vec<u32> {
+        if count == 0 {
+            return Vec::new();
+        }
+        let mut free = self.free.lock().unwrap_or_else(|e| e.into_inner());
+        let take = count.min(free.len());
+        let mut slots = Vec::with_capacity(take);
+        for _ in 0..take {
+            if let Some(slot) = free.pop_front() {
+                slots.push(slot);
+            }
+        }
+        slots
+    }
+
+    /// Returns previously leased slots once no GPU submission can still read them.
+    fn return_slots(&self, slots: impl IntoIterator<Item = u32>) {
+        let mut free = self.free.lock().unwrap_or_else(|e| e.into_inner());
+        for slot in slots {
+            debug_assert!(slot < self.capacity);
+            free.push_back(slot);
+        }
+    }
+
+    /// Reserves up to `total` primary slots from `self` (releasing the pool
+    /// mutex first) and, if `total` exceeds the free primary slots, invokes
+    /// `make_overflow` with no pool lock held to allocate an on-demand overflow
+    /// descriptor heap for the remaining subresources so none are skipped.
+    fn acquire_plan<H, E>(
+        self: &std::sync::Arc<Self>,
+        total: u32,
+        make_overflow: impl FnOnce(u32) -> Result<H, E>,
+    ) -> (PlaneSlotsLease<H>, u32, Option<E>)
+    where
+        H: Send + 'static,
+    {
+        let primary = self.take_up_to(total as usize);
+        let primary_count = primary.len() as u32;
+        let overflow_needed = total.saturating_sub(primary_count);
+        let mut lease = PlaneSlotsLease {
+            pool: std::sync::Arc::clone(self),
+            slots: primary,
+            overflow: None,
+        };
+        if overflow_needed == 0 {
+            return (lease, 0, None);
+        }
+        match make_overflow(overflow_needed) {
+            Ok(heap) => {
+                lease.overflow = Some(heap);
+                (lease, overflow_needed, None)
+            }
+            Err(err) => (lease, 0, Some(err)),
+        }
+    }
+
+    #[cfg(test)]
+    fn available(&self) -> usize {
+        self.free.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+}
+
+/// Primary [`PlanePass`] slot indices awaiting GPU completion before reuse.
+struct RetiredPlaneSlots {
+    pool: std::sync::Arc<PlaneSlotPool>,
+    slots: Vec<u32>,
+}
+
+impl Drop for RetiredPlaneSlots {
+    fn drop(&mut self) {
+        if !self.slots.is_empty() {
+            self.pool.return_slots(self.slots.drain(..));
+        }
+    }
+}
+
+/// Primary descriptor slots and any on-demand overflow descriptor heap leased
+/// by one [`record_plane_pass`] call, held on its [`HostList`] (`HostList::hold`)
+/// until cleared (`Deferred::clear`) or dropped, then retired via [`retire`] so
+/// neither primary slots nor overflow heaps can be reused or released while any
+/// GPU submission may still read them.
+struct PlaneSlotsLease<H: Send + 'static = PlaneOverflowHeap> {
+    pool: std::sync::Arc<PlaneSlotPool>,
+    slots: Vec<u32>,
+    overflow: Option<H>,
+}
+
+impl<H: Send + 'static> Drop for PlaneSlotsLease<H> {
+    fn drop(&mut self) {
+        let slots = std::mem::take(&mut self.slots);
+        let overflow = self.overflow.take();
+        if slots.is_empty() && overflow.is_none() {
+            return;
+        }
+        retire((
+            (!slots.is_empty()).then(|| RetiredPlaneSlots {
+                pool: std::sync::Arc::clone(&self.pool),
+                slots,
+            }),
+            overflow,
+        ));
+    }
+}
 
 /// What the pass draws with: the heap of its views of twins, and per kind
 /// of twin (16-bit steps or floats) and depth format the root signature
@@ -4288,7 +4452,7 @@ struct PlanePass {
     cpu: usize,
     gpu: u64,
     step: u32,
-    next: AtomicU32,
+    slots: std::sync::Arc<PlaneSlotPool>,
     made: Mutex<Vec<(bool, i32, Option<PlanePipeline>)>>,
 }
 
@@ -4322,7 +4486,7 @@ fn plane_pass() -> Option<&'static PlanePass> {
                 gpu: views.GetGPUDescriptorHandleForHeapStart().ptr,
                 step: host.device.GetDescriptorHandleIncrementSize(kind),
                 views,
-                next: AtomicU32::new(0),
+                slots: std::sync::Arc::new(PlaneSlotPool::new(PLANE_VIEWS)),
                 made: Mutex::default(),
             })
         }
@@ -4382,10 +4546,13 @@ impl PlanePass {
     /// The root signature and pipeline for a twin of 16-bit steps (`steps`)
     /// or of floats and the depth format `format`.
     fn pipeline(&self, steps: bool, format: DXGI_FORMAT) -> Option<PlanePipeline> {
-        let mut made = self.made.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, _, pipeline)) = made.iter().find(|m| (m.0, m.1) == (steps, format.0)) {
-            return pipeline.clone();
+        let find = |made: &[(bool, i32, Option<PlanePipeline>)]| {
+            made.iter().find(|m| (m.0, m.1) == (steps, format.0)).map(|m| m.2.clone())
+        };
+        if let Some(p) = find(&self.made.lock().unwrap_or_else(|e| e.into_inner())) {
+            return p;
         }
+        // Keep driver compilation outside the lock. A foreground request can win the race.
         let pipeline = match Self::make(steps, format) {
             Ok(pipeline) => Some(pipeline),
             Err(e) => {
@@ -4398,6 +4565,10 @@ impl PlanePass {
                 None
             }
         };
+        let mut made = self.made.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(kept) = find(&made) { return kept; }
+        // A failed warm-up must leave the on-demand path available.
+        if pipeline.is_none() && std::thread::current().name() == Some("zonx-plane-warm") { return None; }
         made.push((steps, format.0, pipeline.clone()));
         pipeline
     }
@@ -4519,6 +4690,57 @@ fn record_plane_pass(
     let dynamic = (bound_heap != 0)
         .then(|| crate::descriptor::take_dynamic(bound_heap, total))
         .flatten();
+    // Retain the title-heap fast path. Lease fallback views until the list retires.
+    let fallback = if dynamic.is_none() {
+        let (lease, overflow_count, overflow_err) = pass.slots.acquire_plan(total, |count| {
+            let kind = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+            // SAFETY: plain shader-visible descriptor heap creation and start-handle
+            // queries; no pool mutex is held during this COM call.
+            unsafe {
+                let heap: ID3D12DescriptorHeap =
+                    host.device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                        Type: kind,
+                        NumDescriptors: count,
+                        Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                        NodeMask: 0,
+                    })?;
+                Ok::<_, windows::core::Error>(PlaneOverflowHeap {
+                    cpu: heap.GetCPUDescriptorHandleForHeapStart().ptr,
+                    gpu: heap.GetGPUDescriptorHandleForHeapStart().ptr,
+                    #[cfg(feature = "diagnostics")]
+                    step: pass.step,
+                    #[cfg(feature = "diagnostics")]
+                    count,
+                    heap,
+                })
+            }
+        });
+        if let Some(e) = overflow_err {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                tracing::warn!(
+                    error = %e,
+                    slots = PLANE_VIEWS,
+                    "depth planes: primary view slots are all in flight and overflow descriptor heap creation failed; remaining subresources skipped (said once)"
+                );
+            });
+        }
+        if overflow_count > 0 {
+            PLANE_OVERFLOW[0].fetch_add(1, Ordering::Relaxed);
+            PLANE_OVERFLOW[1].fetch_add(u64::from(overflow_count), Ordering::Relaxed);
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                tracing::info!(
+                    slots = PLANE_VIEWS,
+                    overflow_views = overflow_count,
+                    "depth planes: all primary view slots in flight; spilling remaining subresources to an on-demand overflow descriptor heap (said once)"
+                );
+            });
+        }
+        Some(lease)
+    } else {
+        None
+    };
     if let Some((first, _, _, _)) = dynamic {
         host_list
             .pass_dynamic
@@ -4554,14 +4776,23 @@ fn record_plane_pass(
                     )
                 }
                 None => {
-                    let slot = pass.next.fetch_add(1, Ordering::Relaxed) % PLANE_VIEWS;
+                    let lease = fallback.as_ref().expect("fallback pass lease");
+                    let i = (slice * mips + mip) as usize;
+                    let (cpu, gpu, slot) = if let Some(&slot) = lease.slots.get(i) {
+                        (pass.cpu, pass.gpu, slot)
+                    } else {
+                        let Some(heap) = &lease.overflow else { continue };
+                        let slot = i - lease.slots.len();
+                        if slot == 0 {
+                            // SAFETY: this open list holds the lease through GPU completion.
+                            unsafe { list.SetDescriptorHeaps(&[Some(heap.heap.clone())]); }
+                        }
+                        (heap.cpu, heap.gpu, slot as u32)
+                    };
+                    let delta = u64::from(slot) * u64::from(pass.step);
                     (
-                        D3D12_CPU_DESCRIPTOR_HANDLE {
-                            ptr: pass.cpu + (slot * pass.step) as usize,
-                        },
-                        D3D12_GPU_DESCRIPTOR_HANDLE {
-                            ptr: pass.gpu + u64::from(slot * pass.step),
-                        },
+                        D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu + delta as usize },
+                        D3D12_GPU_DESCRIPTOR_HANDLE { ptr: gpu + delta },
                     )
                 }
             };
@@ -4619,7 +4850,37 @@ fn record_plane_pass(
             crate::resource::PLANES[0].fetch_add(1, Ordering::Relaxed);
         }
     }
-    if dynamic.is_some() { PASS_STATE_GRAPHICS } else { PASS_STATE_ALL }
+    if let Some(lease) = fallback {
+        host_list.hold(Box::new(lease));
+        PASS_STATE_ALL
+    } else {
+        PASS_STATE_GRAPHICS
+    }
+}
+
+/// Apply jaxe's twin-copy bounds without allocating a list of indices.
+/// Empty and out-of-shape ranges copy nothing. Saturate all-remaining counts
+/// before clamping them to the texture dimensions.
+fn visit_twin_indices(sub: [u32; 6], mips: u32, slices: u32, mut visit: impl FnMut(u32)) {
+    let Some(count) = mips.checked_mul(slices) else { return };
+    if count == 0 {
+        return;
+    }
+    if sub[1] == 0 {
+        match sub[0] {
+            u32::MAX => (0..count).for_each(visit),
+            index if index < count => visit(index),
+            _ => {}
+        }
+        return;
+    }
+    let mip_end = sub[0].saturating_add(sub[1]).min(mips);
+    let slice_end = sub[2].saturating_add(sub[3]).min(slices);
+    for slice in sub[2]..slice_end {
+        for mip in sub[0]..mip_end {
+            visit(mip + slice * mips);
+        }
+    }
 }
 
 /// Records into `list` the copy of the subresources `sub` (a barrier's
@@ -4666,15 +4927,10 @@ fn record_twin_copy(
         unsafe {
             if whole {
                 list.CopyResource(to, from);
-            } else if sub[1] == 0 {
-                list.CopyTextureRegion(&subresource(to, sub[0]), 0, 0, 0, &subresource(from, sub[0]), None);
             } else {
-                for slice in sub[2]..(sub[2] + sub[3]).min(slices) {
-                    for mip in sub[0]..(sub[0] + sub[1]).min(mips) {
-                        let index = mip + slice * mips;
-                        list.CopyTextureRegion(&subresource(to, index), 0, 0, 0, &subresource(from, index), None);
-                    }
-                }
+                visit_twin_indices(sub, mips, slices, |index| {
+                    list.CopyTextureRegion(&subresource(to, index), 0, 0, 0, &subresource(from, index), None);
+                });
             }
         }
         return;
@@ -4810,6 +5066,10 @@ fn aftermath_wanted() -> bool {
     return crate::aftermath::wanted();
     #[cfg(not(feature = "aftermath"))]
     false
+}
+
+pub(crate) fn dred_name(list: &ID3D12GraphicsCommandList, label: &str) {
+    if dred_on() { name(list, || label.to_owned()); }
 }
 
 pub(crate) fn names_on() -> bool {
@@ -8060,6 +8320,21 @@ fn late_threads() {
         if let Err(e) = std::thread::Builder::new().name("larp-relay".into()).spawn(relay_worker) {
             fail(format_args!("no thread to land submissions sent ahead: {e}"));
         }
+        if !matches!(std::env::var("LARP_PLANE_WARM").as_deref(), Ok("0" | "off"))
+            && let Err(error) = std::thread::Builder::new().name("zonx-plane-warm".into()).spawn(|| {
+                let Some(pass) = plane_pass() else { return };
+                let start = std::time::Instant::now();
+                let mut prepared = 0;
+                for steps in [false, true] {
+                    for format in [45, 20, 40, 55] {
+                        if pass.pipeline(steps, DXGI_FORMAT(format)).is_some() { prepared += 1; }
+                    }
+                }
+                tracing::info!(prepared, ms = start.elapsed().as_millis() as u64, "ZonX depth pipelines warmed");
+            })
+        {
+            tracing::warn!(%error, "Depth pipelines will compile on first use");
+        }
     });
 }
 
@@ -8770,6 +9045,7 @@ impl Host {
                 let list: ID3D12GraphicsCommandList =
                     self.device
                         .CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
+                dred_name(&list, "ZonX prelude");
                 list.Close()?;
                 Ok((allocator, list))
             })()
@@ -12777,6 +13053,12 @@ fn copy_on_graphics() -> bool {
                         "; a list stopped at command {done} of {} (op {})",
                         p.BreadcrumbCount, history[done as usize].0
                     ));
+                    // Names are borrowed from the live DRED breadcrumb node.
+                    for (kind, ptr) in [("list", p.pCommandListDebugNameW), ("queue", p.pCommandQueueDebugNameW)] {
+                        if !ptr.is_null() && let Ok(label) = ptr.to_string() {
+                            text.push_str(&format!(", {kind} {label:?}"));
+                        }
+                    }
                     let list = p.pCommandList.as_ref().map(|l| l.as_raw());
                     let run = runs.iter().find(|r| Some(r.list.as_raw()) == list);
                     // The k-th marker command is the k-th note.
@@ -18936,6 +19218,7 @@ pub(crate) fn make_neutral_texture(
         let list: ID3D12GraphicsCommandList =
             device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
 
+        dred_name(&list, "ZonX texture upload");
         let to = D3D12_TEXTURE_COPY_LOCATION {
             pResource: std::mem::ManuallyDrop::new(Some(made.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
@@ -19136,9 +19419,22 @@ fn recover_monitor(hwnd: HWND) {
     tracing::debug!(short, "display: the DPI changed; the borderless window covers its monitor again");
 }
 
+static ZIP_LOGS: OnceLock<fn()> = OnceLock::new();
+pub fn on_zip_logs(callback: fn()) {
+    let _ = ZIP_LOGS.set(callback);
+}
+
 pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lparam: isize) -> bool {
     // F12 (not a repeat) asks for a full-size screenshot; the key goes on.
     if message == WM_KEYDOWN && wparam == 0x7B && (lparam & (1 << 30)) == 0 {
+        // The chord collects only diagnostics. Plain F12 still captures the picture.
+        // SAFETY: VK_CONTROL is a valid virtual key on the window thread.
+        if unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) } < 0
+            && let Some(request) = ZIP_LOGS.get()
+        {
+            request();
+            return true;
+        }
         crate::capture::request_screenshot();
     }
     // Display keep-awake is owned by the window thread and scoped to the
@@ -20766,5 +21062,99 @@ mod vram_reserve_tests {
         for v in ["0", "off", "OFF", "false", "No"] {
             assert!(!vram_reserve_flag_on(Some(OsStr::new(v))), "{v}");
         }
+    }
+}
+
+#[cfg(test)]
+mod twin_copy_indices_tests {
+    // Range cases adapted from MrEikka/jaxe v2026.12.16.1.
+    fn twin_copy_indices(sub: [u32; 6], mips: u32, slices: u32) -> Vec<u32> {
+        let mut out = Vec::new();
+        super::visit_twin_indices(sub, mips, slices, |i| out.push(i));
+        out
+    }
+
+    /// What the copy named before the range was clamped, for a range whose
+    /// sums do not overflow.
+    fn unclamped(sub: [u32; 6], mips: u32, slices: u32) -> Vec<u32> {
+        let mut indices = Vec::new();
+        for slice in sub[2]..(sub[2] + sub[3]).min(slices) {
+            for mip in sub[0]..(sub[0] + sub[1]).min(mips) {
+                indices.push(mip + slice * mips);
+            }
+        }
+        indices
+    }
+
+    #[test]
+    fn a_range_inside_the_shape_names_what_it_named_before() {
+        for sub in [
+            [0, 1, 0, 1, 0, 1],
+            [1, 2, 0, 3, 0, 1],
+            [0, 4, 2, 1, 0, 1],
+            [2, 5, 1, 9, 0, 1],
+        ] {
+            assert_eq!(
+                twin_copy_indices(sub, 4, 3),
+                unclamped(sub, 4, 3),
+                "{sub:?}"
+            );
+        }
+        assert_eq!(twin_copy_indices([1, 2, 1, 2, 0, 1], 4, 3), [5, 6, 9, 10]);
+    }
+
+    #[test]
+    fn all_that_remain_after_a_first_mip_or_slice_is_clamped_to_the_shape() {
+        assert_eq!(
+            twin_copy_indices([1, u32::MAX, 0, 1, 0, 1], 4, 3),
+            [1, 2, 3]
+        );
+        assert_eq!(twin_copy_indices([0, 1, 1, u32::MAX, 0, 1], 4, 3), [4, 8]);
+        assert_eq!(
+            twin_copy_indices([3, u32::MAX, 2, u32::MAX, 0, 1], 4, 3),
+            [11]
+        );
+    }
+
+    #[test]
+    fn an_index_names_itself_inside_the_shape_and_none_outside_it() {
+        assert_eq!(twin_copy_indices([11, 0, 0, 0, 0, 0], 4, 3), [11]);
+        assert!(twin_copy_indices([12, 0, 0, 0, 0, 0], 4, 3).is_empty());
+        assert_eq!(
+            twin_copy_indices([u32::MAX, 0, 0, 0, 0, 0], 2, 2),
+            [0, 1, 2, 3]
+        );
+    }
+
+    #[test]
+    fn a_range_starting_past_the_shape_or_of_no_slices_names_none() {
+        assert!(twin_copy_indices([4, 1, 0, 1, 0, 1], 4, 3).is_empty());
+        assert!(twin_copy_indices([0, 1, 3, 1, 0, 1], 4, 3).is_empty());
+        assert!(twin_copy_indices([0, 1, 0, 0, 0, 1], 4, 3).is_empty());
+        assert!(twin_copy_indices([0, 1, 0, 1, 0, 1], u32::MAX, u32::MAX).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod plane_pass_slot_tests {
+    use super::*;
+    #[test]
+    fn fallback_does_not_reuse_held_slots() {
+        let pool = std::sync::Arc::new(PlaneSlotPool::new(256));
+        let (first, extra, _) = pool.acquire_plan(250, Ok::<u32, ()>);
+        assert_eq!(extra, 0);
+        let (last, extra, _) = pool.acquire_plan(16, Ok::<u32, ()>);
+        assert_eq!(extra, 10);
+        assert!(first.slots.iter().all(|i| !last.slots.contains(i)));
+        assert_eq!(pool.available(), 0);
+        assert_eq!(last.overflow, Some(10));
+        drop(last);
+        assert_eq!(pool.available(), 6);
+        let (partial, extra, error) = pool.acquire_plan(10, |_| Err::<u32, _>("no heap"));
+        assert_eq!(partial.slots.len(), 6);
+        assert_eq!(extra, 0);
+        assert!(error.is_some());
+        drop((first, partial));
+        assert_eq!(pool.available(), 256);
     }
 }

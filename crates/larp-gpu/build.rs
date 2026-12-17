@@ -37,6 +37,12 @@ fn main() {
         .file("d3d12ma/shim.cpp")
         .flag_if_supported("/arch:AVX2")
         .warnings(false);
+    // Clancy 1.9.3: unwind C++ lock guards on exceptions in the allocator
+    // shim and keep mutex initialization compatible with older VC runtimes.
+    if build.get_compiler().is_like_msvc() {
+        build.flag("/EHsc");
+        build.define("_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR", None);
+    }
     if std::env::var("PROFILE").as_deref() != Ok("debug") {
         build.define("NDEBUG", None);
     }

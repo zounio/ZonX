@@ -121,6 +121,9 @@ impl Recorder {
                 title
             },
             counted: lows.is_some(),
+            trace: if super::panels::graph().mini && super::panels::graph().visible {
+                self.minute.iter().rev().take(90).map(|p|p.1).collect::<Vec<_>>().into_iter().rev().collect()
+            } else {Vec::new()},
 
             height,
         }
@@ -297,6 +300,7 @@ mod tests {
                 generation: (2, false),
                 screen_fps: 120.0,
                 counted: true,
+                trace: vec![16.;90],
                 height: h,
             };
             let mut canvas = small::paint(&s, h);

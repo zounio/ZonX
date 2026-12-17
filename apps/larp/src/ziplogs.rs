@@ -291,6 +291,19 @@ fn add_logs(entries: &mut Vec<(String, Vec<u8>)>, root: &Path, bin_dir: &Path) {
     }
 }
 
+pub fn request() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ACTIVE: AtomicBool = AtomicBool::new(false);
+    if ACTIVE.swap(true, Ordering::AcqRel) { return; }
+    if let Err(e) = std::thread::Builder::new().name("zonx-log-zip".into()).spawn(|| {
+        if let Err(e) = run() { tracing::warn!(%e, "ZonX log export failed"); }
+        ACTIVE.store(false, Ordering::Release);
+    }) {
+        ACTIVE.store(false, Ordering::Release);
+        tracing::warn!(%e, "ZonX log export could not start");
+    }
+}
+
 pub fn run() -> Result<()> {
     let exe = std::env::current_exe().context("locating larp.exe")?;
     let bin_dir = exe.parent().unwrap_or_else(|| Path::new("."));

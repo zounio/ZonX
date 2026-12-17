@@ -1,4 +1,4 @@
-# Frequently Asked Questions (Community Q&A)
+# ZonX 1.3.2 frequently asked questions
 
 Answers to the most common questions from Reddit and GitHub Issues.
 
@@ -32,7 +32,7 @@ Console titles expect a 16 GB **Unified Memory Architecture (UMA)** where CPU an
 ### 4. I don't see `series-s.cmd`, `series-x.cmd`, or `configure.cmd`!
 Two possibilities:
 1. **Windows hides file extensions by default:** Look for files simply named **`configure`**, **`series-s`**, and **`series-x`** (with gear/command icons) in your `ZonX\` folder.
-2. **You downloaded the GitHub *Source code* ZIP instead of the release FULL ZIP:** Always download the **`ZonX-1.2-windows-x64.zip`** asset from [**Releases**](https://github.com/zounio/ZonX/releases/tag/v1.2) (not "Source code (zip)"). The FULL zip contains the complete `ZonX\` folder (`configure.cmd`, `series-s.cmd`, `series-x.cmd`, `bin\ZonX.exe`, `bin\dlss\`, `bin\fsr\`, `bin\D3D12\`, and `bin\shader-replace\`). Use the smaller **`ZonX-1.2-windows-x64-update.zip`** only when updating an existing `ZonX\` folder.
+2. **You downloaded the GitHub *Source code* ZIP instead of the release FULL ZIP:** Always download the **`ZonX-1.3.2-windows-x64.zip`** asset from [**Releases**](https://github.com/zounio/ZonX/releases) (not "Source code (zip)"). The FULL zip contains the complete `ZonX\` folder (`configure.cmd`, `series-s.cmd`, `series-x.cmd`, `bin\ZonX.exe`, `bin\dlss\`, `bin\fsr\`, `bin\D3D12\`, and `bin\shader-replace\`)..
 
 ---
 
@@ -71,7 +71,7 @@ Two possibilities:
 
 ### 8. Copying saves crashed ZonX or started a new game from scratch!
 - **Started from scratch:** The active profile directory is normally `ZonX\data\7952987A\` when using the bundled `series-s.cmd` / `series-x.cmd` launchers, which set `LARP_DATA_DIR` to the package's `data` folder. For a custom launcher, check its `LARP_DATA_DIR`; `ZonX.exe config` prints the effective `data_dir` when run in the same environment. If `LARP_DATA_DIR` is unset, the Windows default is `%LOCALAPPDATA%\larp\data`. Copy **both** `saves\` **and** `storage\` into that profile directory, with no extra nested folder.
-- **Crashed on launch after copying:** Do **NOT** copy `settings.ini` or `temp\` from Darner/VIctory — only copy the **`saves`** and **`storage`** folders! Delete `ZonX\data\7952987A\settings.ini` if you accidentally copied another port's settings file.
+- **If ZonX crashes after a save transfer**, keep a backup and restore the ZonX settings you used before the transfer. Copy only `saves` and `storage` from the previous installation. Leave its `settings.ini` and `temp\` in place.
 
 ---
 

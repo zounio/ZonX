@@ -65,15 +65,40 @@ pub fn log_crash(text: &str) {
 }
 
 fn append_to_log(text: &str) {
-    use std::io::Write;
     let Some(file) = LOG.get() else { return };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let opened = std::fs::OpenOptions::new().create(true).append(true).open(file);
     if let Ok(mut f) = opened {
-        let _ = write!(f, "unix time {now}, process {}\n{text}\n", std::process::id());
+        let _ = write_report(&mut f, now, text);
     }
+}
+
+// Clancy 1.9.3 (#987): pass the whole report to the append handle at once
+// to reduce interleaving when multiple threads fail together.
+fn write_report(out: &mut impl std::io::Write, now: u64, text: &str) -> std::io::Result<()> {
+    let report = format!("unix time {now}, process {}\n{text}\n", std::process::id());
+    out.write_all(report.as_bytes())
+}
+
+#[test]
+fn crash_report_submits_header_and_body_together() {
+    #[derive(Default)]
+    struct Sink(Vec<Vec<u8>>);
+    impl std::io::Write for Sink {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.push(data.to_vec());
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut sink = Sink::default();
+    write_report(&mut sink, 42, "first\nsecond").unwrap();
+    let expected = format!("unix time 42, process {}\nfirst\nsecond\n", std::process::id());
+    assert_eq!(sink.0, vec![expected.into_bytes()]);
 }
 
 /// The title's last lines of debug output, kept for crash reports.

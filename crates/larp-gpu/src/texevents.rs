@@ -432,6 +432,7 @@ pub(crate) struct Hosted {
     title: [u32; 14],
     /// The texture and its bytes on the card, once made; `None` inside:
     /// the host had no memory for it.
+    making: HostedMaking,
     made: OnceLock<Option<(ID3D12Resource, u64)>>,
     /// The kind of event that made it (not [`AGAIN`]), or [`MIP_HANDLE`].
     kind: usize,
@@ -668,6 +669,56 @@ pub(crate) enum Maker {
     Slot = 2,
 }
 
+#[derive(Default)]
+struct HostedMaking {
+    busy: Mutex<bool>,
+    /// Told when a make ends, whatever came of it.
+    ended: std::sync::Condvar,
+}
+
+/// What [`HostedMaking::turn`] gave.
+enum HostedTurn<'a, T> {
+    /// The caller makes the texture, until the guard is dropped.
+    Make(HostedMakingGuard<'a>),
+    /// A maker settled it: what it left.
+    Settled(T),
+}
+
+impl HostedMaking {
+    /// The caller's turn to make the texture, or what `settled` finds once a
+    /// maker has settled it. Waits for a make in progress; one that ended with
+    /// nothing settled hands the turn to one of those that waited.
+    fn turn<T>(&self, settled: impl Fn() -> Option<T>) -> HostedTurn<'_, T> {
+        let mut busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(value) = settled() {
+                return HostedTurn::Settled(value);
+            }
+            if !*busy {
+                *busy = true;
+                return HostedTurn::Make(HostedMakingGuard(self));
+            }
+            busy = self.ended.wait(busy).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+/// Ends a hosted texture's make and wakes those that wait for it, also if the
+/// make unwinds.
+struct HostedMakingGuard<'a>(&'a HostedMaking);
+
+impl Drop for HostedMakingGuard<'_> {
+    fn drop(&mut self) {
+        *self.0.busy.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        self.0.ended.notify_all();
+    }
+}
+
+/// Whether a failed make can be settled as a permanent per-texture failure.
+fn allocator_failure_is_permanent(ready_before: bool, ready_after: bool) -> bool {
+    ready_before && ready_after
+}
+
 impl Hosted {
     /// For the levels of `shape`: described, not made yet. `None`: the
     /// description is no texture's.
@@ -677,6 +728,7 @@ impl Hosted {
         Some(Hosted {
             desc,
             title: shape.desc,
+            making: HostedMaking::default(),
             made: OnceLock::new(),
             kind,
             ready: AtomicBool::new(false),
@@ -735,25 +787,25 @@ impl Hosted {
         self.present.swap(present, Relaxed)
     }
 
-    /// The texture, made now if none needed it before (`by`: who asks; one
-    /// that asks while another makes it waits for that one's). `None`:
-    /// the host had no memory for it, and has none at any later ask.
+    /// One maker at a time. An unavailable allocator leaves the result open for retry.
     pub(crate) fn texture(&self, by: Maker) -> Option<&ID3D12Resource> {
-        self.made
-            .get_or_init(|| {
-                // One made early is taken; one being made early is waited
-                // for. From here on none is made early.
-                if let Some(made) = self.early.close() {
-                    return Some(made);
-                }
-                let made = self.make_texture(by);
-                if made.is_none() {
-                    NOT_MADE.fetch_add(1, Relaxed);
-                }
-                made
-            })
-            .as_ref()
-            .map(|(texture, _)| texture)
+        if let Some(result) = self.made.get() {
+            return result.as_ref().map(|(texture, _)| texture);
+        }
+        let _turn = match self.making.turn(|| self.made.get()) {
+            HostedTurn::Settled(result) => return result.as_ref().map(|(texture, _)| texture),
+            HostedTurn::Make(guard) => guard,
+        };
+        let ready = crate::texheap::allocator_ready();
+        let made = self.early.close().or_else(|| self.make_texture(by));
+        if made.is_none() {
+            if !allocator_failure_is_permanent(ready, crate::texheap::allocator_ready()) {
+                return None;
+            }
+            NOT_MADE.fetch_add(1, Relaxed);
+        }
+        let _ = self.made.set(made);
+        self.made.get()?.as_ref().map(|(texture, _)| texture)
     }
 
     /// Makes the texture ahead of the drain that needs it (`crate::mips`'s
@@ -5690,5 +5742,93 @@ mod early_tests {
         assert_eq!(maker.join().unwrap(), MadeEarly::Made);
         assert_eq!(drain.join().unwrap(), Some(5), "the drain took the one made early");
         assert_eq!(makings.load(Relaxed), 1, "made once");
+    }
+}
+
+#[cfg(test)]
+mod stability_tests {
+    use super::*;
+    use std::sync::mpsc;
+    const BOUND: std::time::Duration = std::time::Duration::from_secs(10);
+    #[test]
+    fn allocator_unavailability_does_not_settle_a_hosted_miss() {
+        assert!(!allocator_failure_is_permanent(false, false));
+        assert!(!allocator_failure_is_permanent(false, true));
+        assert!(allocator_failure_is_permanent(true, true));
+    }
+
+    /// A texture to make: whose turn it is, and what a maker settled.
+    #[derive(Default)]
+    struct Shared {
+        making: HostedMaking,
+        made: OnceLock<u32>,
+    }
+
+    impl Shared {
+        fn turn(&self) -> HostedTurn<'_, u32> {
+            self.making.turn(|| self.made.get().copied())
+        }
+    }
+
+    /// Asks for a turn on a thread of its own, told of on the first channel,
+    /// and sends what it got on the second: the settled value, or none for a
+    /// turn to make.
+    fn ask(shared: &Arc<Shared>) -> (mpsc::Receiver<()>, mpsc::Receiver<Option<u32>>) {
+        let (asking_tx, asking) = mpsc::channel();
+        let (got_tx, got) = mpsc::channel();
+        let shared = Arc::clone(shared);
+        std::thread::spawn(move || {
+            let _ = asking_tx.send(());
+            let settled = match shared.turn() {
+                HostedTurn::Settled(value) => Some(value),
+                HostedTurn::Make(_making) => None,
+            };
+            let _ = got_tx.send(settled);
+        });
+        (asking, got)
+    }
+
+    #[test]
+    fn a_need_during_a_make_waits_for_it_and_gets_its_texture() {
+        let shared = Arc::new(Shared::default());
+        let HostedTurn::Make(making) = shared.turn() else { panic!("nothing is made yet") };
+        let (asking, got) = ask(&shared);
+        asking.recv_timeout(BOUND).expect("the second need asks");
+        // No answer while the make is in progress, whether it waits by now or
+        // has yet to ask.
+        assert_eq!(got.try_recv(), Err(mpsc::TryRecvError::Empty));
+        shared.made.set(7).expect("made once");
+        drop(making);
+        assert_eq!(got.recv_timeout(BOUND), Ok(Some(7)));
+        assert!(matches!(shared.turn(), HostedTurn::Settled(7)));
+    }
+
+    #[test]
+    fn a_make_that_settles_nothing_gives_the_turn_to_a_need_that_waits() {
+        let shared = Arc::new(Shared::default());
+        let HostedTurn::Make(making) = shared.turn() else { panic!("nothing is made yet") };
+        let (asking, got) = ask(&shared);
+        asking.recv_timeout(BOUND).expect("the second need asks");
+        drop(making);
+        assert_eq!(got.recv_timeout(BOUND), Ok(None));
+    }
+
+    #[test]
+    fn a_make_that_unwinds_releases_every_need_that_waits() {
+        let shared = Arc::new(Shared::default());
+        let mut waiting = Vec::new();
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let HostedTurn::Make(_making) = shared.turn() else { panic!("nothing is made yet") };
+            waiting.extend([ask(&shared), ask(&shared)]);
+            for (asking, _) in &waiting {
+                asking.recv_timeout(BOUND).expect("a need asks");
+            }
+            panic!("injected hosted texture make panic");
+        }));
+        assert!(panic.is_err());
+        // Each gets the turn, one after the other.
+        for (_, got) in &waiting {
+            assert_eq!(got.recv_timeout(BOUND), Ok(None));
+        }
     }
 }

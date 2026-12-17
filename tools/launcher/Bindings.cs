@@ -98,7 +98,7 @@ sealed partial class ZonXForm
     }
     void OpenBindings(){
         open=false;editing=true;recording=false;dirty=false;readOnly=false;
-        maps.Clear();comments.Clear();editNote="";profile=0;combo=false;ps=Quick[0].Index==3;picked.Clear();Choose(-1);
+        maps.Clear();comments.Clear();editNote="";profile=0;combo=false;ps=Get("CONTROLS").Index==3;picked.Clear();Choose(-1);
         try{
             loadedText=File.Exists(BindPath)?File.ReadAllText(BindPath):"";
             disabled.Clear();
@@ -109,6 +109,49 @@ sealed partial class ZonXForm
         }
         Hover(-1);Invalidate();
     }
+    // Parse the entire file before accepting an edit. SaveBindings remains
+    // the only writer of the active file and preserves its rollback copy.
+    void PreviewBindings(string data){
+        if(data.Length>262144)throw new FormatException("Binding file too large.");
+        var previous=maps.ToArray();
+        var notes=comments.ToArray();
+        var blocked=disabled.ToArray();
+        maps.Clear();comments.Clear();disabled.Clear();
+        try{
+            ReadMaps(data);
+            if(maps.Count==0&&disabled.Count==0)throw new FormatException("No valid bindings.");
+        }catch{
+            maps.Clear();maps.AddRange(previous);
+            comments.Clear();comments.AddRange(notes);
+            disabled.Clear();disabled.UnionWith(blocked);
+            throw;
+        }
+        picked.Clear();combo=false;Choose(-1);dirty=true;
+        editNote="Bindings imported. Save to apply, or discard to keep your old layout.";
+    }
+    void ShareBindings(bool import){
+        try{
+            if(import){
+                using(var dialog=new OpenFileDialog{Title="Import controller bindings",Filter="Controller bindings (*.ini)|*.ini"}){
+                    if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+                    if(new FileInfo(dialog.FileName).Length>262144)throw new FormatException("Binding file too large.");
+                    PreviewBindings(File.ReadAllText(dialog.FileName));
+                }
+            }else{
+                using(var dialog=new SaveFileDialog{Title="Export controller bindings",Filter="Controller bindings (*.ini)|*.ini",FileName="ZonX-controller.ini"}){
+                    if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+                    if(string.Equals(Path.GetFullPath(dialog.FileName),Path.GetFullPath(BindPath),StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("Choose a separate file for the export.");
+                    File.WriteAllLines(dialog.FileName,BindingLines(),new UTF8Encoding(false));
+                    editNote="Controller bindings exported.";
+                }
+            }
+        }catch(Exception ex){editNote="Could not transfer bindings. "+ex.Message;}
+        Invalidate();
+    }
+    IEnumerable<string> BindingLines(){
+        return comments.Concat(maps.Select(m=>m.Line())).Concat(disabled.Select(id=>id+"=0:NONE"));
+    }
     void SaveBindings(){
         if(readOnly)return;
         if(dirty){
@@ -118,7 +161,7 @@ sealed partial class ZonXForm
                     editNote="Bindings changed on disk. Close and reopen the editor to reload.";Invalidate();return;
                 }
                 if(comments.Count==0)comments.Add("# ZonX gameplay overrides. context.virtual key = hold milliseconds : controller buttons");
-                File.WriteAllLines(temp,comments.Concat(maps.Select(m=>m.Line())).Concat(disabled.Select(id=>id+"=0:NONE")),new UTF8Encoding(false));
+                File.WriteAllLines(temp,BindingLines(),new UTF8Encoding(false));
                 if(File.Exists(BindPath))File.Replace(temp,BindPath,BindPath+".bak");
                 else File.Move(temp,BindPath);
             }catch(Exception ex){
@@ -177,6 +220,7 @@ sealed partial class ZonXForm
         if(readOnly||id<0)return;
         editNote="";
         if(id==402){SaveBindings();return;}
+        if(id==408||id==409){ShareBindings(id==408);return;}
         if(id==407){
             maps.Clear();comments.Clear();disabled.Clear();ReadMaps(Preset());
             picked.Clear();combo=false;Choose(-1);dirty=true;
@@ -220,9 +264,9 @@ sealed partial class ZonXForm
     }
     void EditorButton(Graphics g,int id,string text,int x,int y,int w,int h,bool active=false){
         if(editing)Hit(id,x,y,w,h);
-        var bg=active?coral:hover==id?Color.FromArgb(74,54,63):Color.FromArgb(44,43,57);
-        Box(g,bg,x,y,w,h,6);
-        Center(g,text,new Rectangle(x,y,w,h),active?dark:light,14);
+        if(active||hover==id)Rim(g,x,y,w,h,true);
+        else if(id<500)Rim(g,x,y,w,h,false);
+        Center(g,text,new Rectangle(x,y,w,h),active?light:muted,14);
     }
     string Caption(int i){
         if(i>=12)return Captions[i];
@@ -296,10 +340,10 @@ sealed partial class ZonXForm
             int i=order[j],x=j<8?23:746,y=151+j%8*36;
             Hit(450+i,x,y,171,34);
             bool on=picked.Contains(Targets[i]);
-            if(on||hover==450+i)Box(g,on?Color.FromArgb(76,45,50):Color.FromArgb(45,43,57),x,y,171,34,6);
+            if(on||hover==450+i)Rim(g,x,y,171,34,true);
             var bindings=maps.Where(m=>m.Profile==profile&&m.Outputs.Count==1&&m.Outputs.Contains(Targets[i])).ToArray();
-            LabelAt(g,Caption(i),x+4,y,77,19,13,on?coral:light,true);
-            LabelAt(g,Hints[profile][i],x+4,y+16,164,18,12,muted);
+            LabelAt(g,Caption(i),x+4,y,77,19,13,on?coral:gold,true);
+            LabelAt(g,Hints[profile][i],x+4,y+16,164,18,12,light);
             LabelAt(g,bindings.Length==0?"—":string.Join(" / ",bindings.Select(m=>KeyName(m.Vk))),x+78,y,88,34,12,bindings.Length==0?muted:gold,false,true);
         }
     }
@@ -321,15 +365,17 @@ sealed partial class ZonXForm
         for(int i=0;i<6;i++){
             int left=180+i*104;
             EditorButton(g,420+i,Modes[i],left,508,99,38,duration==Durations[i]);
-            if(FindBehavior(Durations[i])>=0)Box(g,duration==Durations[i]?dark:coral,left+37,540,25,3,1);
+            if(FindBehavior(Durations[i])>=0)Box(g,coral,left+37,540,25,3,1);
         }
         if(Active!=null)EditorButton(g,406,"Remove",810,508,107,38);
         string note=recording?"Esc cancels capture. F5–F10 are reserved.":Active!=null?"Underlined behaviors have bindings. Choose another behavior to assign it a separate key or mouse button.":combo?"Click buttons to add or remove them from the combination. Assign one input to press them together.":
             "Select a button or stick direction, choose how long to press it, then assign a key or mouse button.";
         LabelAt(g,editNote.Length>0?editNote:note,23,547,896,43,14,editNote.Length>0?gold:muted,false,false,true);
-        EditorButton(g,401,dirty?"Discard changes":"Back",23,605,184,46);
-        if(Quick[0].Index>1)LabelAt(g,"Select Mouse & keyboard to use bindings.",422,601,274,53,14,gold,false,false,true);
-        else LabelAt(g,"Gold keys show your bindings.",427,601,266,53,14,muted);
+        EditorButton(g,401,dirty?"Discard changes":"Input & feedback",23,605,184,46);
+        if(!readOnly){
+            EditorButton(g,408,"Import",421,605,132,46);
+            EditorButton(g,409,"Export",563,605,132,46);
+        }
         if(!readOnly)EditorButton(g,402,"Save bindings",708,605,205,46,true);
     }
 }

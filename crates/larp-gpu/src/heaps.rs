@@ -529,12 +529,20 @@ pub(crate) fn counts() -> [u64; 5] {
     ]
 }
 
-// ------------------------------------------------------------ RAM manager
-//
-// `crate::memman` may release only EXTRA empty heaps of the PC's kinds:
-// never while `LARP_HEAP_AHEAD` is on (its spare is its own), never a kind
-// that made a heap in the last 120 s (it is in use: the frame path would
-// make it again), and always one empty spare kept per kind.
+// The background worker may release extra empty host heaps after sustained
+// pressure. Always retain a spare and never release an active heap.
+fn pressure_sample(previous: bool, available: Option<u64>) -> bool {
+    available.is_some_and(|bytes| bytes < if previous { 1536 << 20 } else { 1024 << 20 })
+}
+
+#[test]
+fn pressure_sample_has_hysteresis() {
+    assert!(!pressure_sample(false, None));
+    assert!(pressure_sample(false, Some(512 << 20)));
+    assert!(pressure_sample(true, Some(1200 << 20)));
+    assert!(!pressure_sample(false, Some(1200 << 20)));
+    assert!(!pressure_sample(true, Some(1536 << 20)));
+}
 
 /// Heaps of the PC's kinds made since the start; by kind, ms (from the
 /// first use of this clock, +1) of the last heap made and of the last
@@ -578,14 +586,11 @@ pub(crate) fn ram_pc_made() -> (u64, u64) {
 // (Used by the package's RAM manager, `crate::memman`, not ported.)
 #[allow(dead_code)]
 fn ram_extras(pools: &[Pool; 4]) -> Vec<(usize, usize)> {
-    if ahead_mode() != 0 {
-        return Vec::new();
-    }
     let now = ram_ms();
     let mut out = Vec::new();
     for kind in 1..4 {
         let made = MADE_AT[kind].load(Ordering::Relaxed);
-        if made != 0 && now - made < QUIET_MS {
+        if made != 0 && now.saturating_sub(made) < QUIET_MS {
             continue;
         }
         let empty: Vec<usize> =
@@ -621,7 +626,11 @@ pub(crate) fn ram_release_spare_pc() -> Option<(u64, u64)> {
             Err(std::sync::TryLockError::WouldBlock) => return None,
         };
         let extras = ram_extras(&pools);
-        extras.into_iter().filter_map(|(k, i)| pools[k].heaps[i].take().map(|h| (k, h))).collect()
+        let taken = extras.into_iter().filter_map(|(k, i)| pools[k].heaps[i].take().map(|h| (k, h))).collect();
+        for k in 1..4 {
+            HELD[k].store(pools[k].heaps.iter().flatten().count() as u64, Ordering::Relaxed);
+        }
+        taken
     };
     // Released outside the lock, as `put_back` does.
     let n = taken.len() as u64;
@@ -944,6 +953,9 @@ fn ahead_worker() {
     upload_prestock();
     let mut last = std::time::Instant::now();
     let mut last_cut = [0u64; 4];
+    let trim = !matches!(std::env::var("LARP_RAM_TRIM").as_deref(), Ok("0" | "off"));
+    let mut sampled = std::time::Instant::now();
+    let mut pressure = false;
     loop {
         {
             // Woken by a take short of room, else a look every 100 ms.
@@ -952,6 +964,14 @@ fn ahead_worker() {
                 woken = WAKE.wait_timeout(woken, std::time::Duration::from_millis(100)).unwrap_or_else(|e| e.into_inner()).0;
             }
             *woken = false;
+        }
+        if trim && sampled.elapsed().as_secs() >= 2 {
+            sampled = std::time::Instant::now();
+            let previous = pressure;
+            pressure = pressure_sample(previous, crate::host::available_physical_ram());
+            if pressure && previous && let Some((bytes, heaps)) = ram_release_spare_pc() && heaps > 0 {
+                tracing::info!(heaps, bytes, remade = ram_pc_made().1, "ZonX freed idle host heaps under memory pressure");
+            }
         }
         // Each kind's use rate: the peak, decaying a tenth a look.
         let dt = last.elapsed().as_secs_f64().max(0.01);
@@ -970,7 +990,7 @@ fn ahead_worker() {
             // moves with the rate); at most two heaps of it a look.
             let asked = WANT[kind as usize].swap(false, Ordering::Relaxed);
             let used = CUT[kind as usize].load(Ordering::Relaxed) != 0;
-            if asked || used {
+            if (asked || used) && (!pressure || kind == Kind::Card) {
                 for _ in 0..2 {
                     if !ahead_make(kind) {
                         break;

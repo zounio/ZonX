@@ -1,0 +1,708 @@
+Third-party licenses and notices
+The GNU General Public License, version 3, is included in LICENSE.txt.
+
+ZonX 1.3.2 changes, 17 December 2026
+-------------------------------------
+GPL-3.0-or-later. Adapted from ka1qux / Clancy and contributors
+https://github.com/ka1qux/clancy-larp/tree/v1.9.5
+- 1537706, local shadow lane and tile handling. Credits to Nerr 9be64da
+  after Darner #1033, gimzzy 39dd3c0 and b64ac7a, and funk-larp e22008b.
+- 4ff0c31, ray binning, after Doubao / Darner 290b088b and 29bf1873.
+- 9354d52, mixed acceleration structure build ordering after MrEikka
+  / jaxe a11cc8d. 747288c, depth pipeline warm-up after swizz bb33cff.
+
+TrustNo1 / Darner and contributors, GPL-3.0-or-later
+https://git.gtahub.st/TrustNo1/Darner
+- da56be4 and 4011ba1, local exposure guide and composite handling,
+  adapted for ZonX shader variants. 382ff40, DRED labels and reporting.
+- f87235d and 6eeff73 informed controls sharing and audio troubleshooting.
+
+LARP More Better 0.6.3 and larp-frontier contributors, GPL-3.0-or-later
+https://git.gtahub.st/larp-more-better/larp-more-better
+- Hybrid scheduling, memory pressure handling and local bug reporting
+  informed the corresponding ZonX implementations.
+VIctory Bogdy launcher 2.0.0 documented the optional RX 9000 workaround.
+https://git.victorybogdy.com/victory-bogdy/victory-bogdy
+
+ZonX 1.3.1 stability changes
+-----------------------------
+Adapted on 17 December 2026 from LarpCity contributors, v1.4-rc.2,
+d659cb9a8f767c9dcc6a5c412fabce8f62fdfca8, GPL-3.0-or-later.
+https://git.larpcity.xyz/larpcity/larp/releases/tag/v1.4-rc.2
+Includes adaptations of #193, #6855, #141, #4950, #6887, #162, #163,
+#159 and #187 in larp-gpu and larp-hle. ZonX retains its dynamic
+descriptor path, texture workers, RT allocation bounds and frame
+generation integrations.
+
+ZonX live button prompts
+-------------------------
+Adapted on 16 December 2026 from TrustNo1 / Darner and contributors,
+v2026.12.16.01, commit be1f4ab153412d1b9ac2eb8d1ba12aac877a2cef,
+https://git.gtahub.st/TrustNo1/Darner/releases/tag/v2026.12.16.01
+GPL-3.0-or-later. Includes the ABC writer, GFx sprite and class handling
+and live prompt lookup in larp-formats and larp-game. ZonX integrates
+its input selection, movie filtering and fixed-style handling.
+
+=======================================================================
+
+Clancy: origin of the code and notices
+======================================
+
+Clancy is a modified version of other people's work, distributed under the
+GNU General Public License, version 3 or (at your option) any later version.
+See LICENSE.
+
+This tree started on 28/11/2026 from a snapshot of a chain of
+GPL-3.0-or-later projects and was modified afterwards: everything was renamed,
+some files were removed or rewritten, and the work continues here. Where the
+code came from:
+
+- VIctory (https://github.com/Marvisak/VIctory), by Marvisak and its
+  contributors: the loader, the runtime services, the Direct3D 12 back end and
+  the shader recompiler. GPL-3.0-or-later.
+- larp (https://github.com/gamingwithhomie/larp), commit 1c2a608 and the
+  community fork built on it (up to its commit 7643ba7, 06/12/2026), by
+  gamingwithhomie and the
+  people whose pull requests it carries: host ray tracing in place of the
+  console's structure builder, the replacement shaders and much of the
+  renderer. GPL-3.0-or-later.
+- iceboerg00/larp-amd (https://github.com/iceboerg00/larp-amd), commit
+  a02f916 (2026.12.05-amd-4.1): the direct base of this tree (the fixed view
+  heap and the other AMD fixes, the mouse and keyboard port); its later
+  commits up to 122dec1d (2026.12.07-amd-4.6), among them FSR frame
+  generation through AMD's swap chain.
+- jaxe (https://github.com/MrEikka/jaxe), by MrEikka, GPL-3.0: Intel XeSS
+  frame generation (crates/clancy-gpu/src/xefg.rs), carried by larp-amd.
+- Darner (https://github.com/tyr0nsur/Darner) and its contributors,
+  GPL-3.0-or-later: DualSense input, button prompts, NVIDIA profile, HDR10,
+  exposure, AMD shader-compiler fixes, mouse and keyboard; carried by the
+  trees above.
+- port-gellhorn (https://github.com/luannzin/port-gellhorn), by luannzin,
+  GPL-3.0: Opus decoding and rate conversion on threads of their own
+  (CLANCY_AUDIO_DECODE_THREAD, crates/clancy-hle/src/modules/apu.rs).
+- Pull requests to larp (https://github.com/larpcity/larp) not merged there,
+  carried here: #3531 (idle LDS reads of the water patch culling and the plane
+  shot, by BeegSchmooze, carrying vanya890's #2404 and #2410), #3828 (the XMA
+  frame cursor, by ZerefDragnee1l), #2458 (XMA decoding on two threads,
+  CLANCY_XMA_WORKERS, by larping-clanker) and #5691 (the streamed textures'
+  heaps compacted, CLANCY_TEXHEAP_COMPACT, and the streaming pool's elastic
+  budget, by MrHumanRebel, with IdoSoIam's fix of the pressure that stayed up
+  and Gevroska's fix of a piece's last release). GPL-3.0-or-later.
+- VODKA (https://github.com/skuza-oss/vodka), by skuza, GPL-3.0-or-later: the
+  background CPU-speed opt-out (EcoQoS, CLANCY_ECOQOS), the streamed textures'
+  heaps kept apart by size (CLANCY_TEXHEAP_SIZED) and the idle spare card heap
+  released (CLANCY_SPARE_TRIM); larp's pull requests #3531, #3828 and #2458
+  above were carried here from it. In 1.9.3, from its 0.7.1: the constant
+  buffer views' mark in the table of strides on AMD cards, and the heap's
+  buffer reads it guards, after lemonteaau's pull request #209 to larp-amd;
+  and the skinning program's repeated count test folded on AMD cards, after
+  hodenbaer's pull request #1489 to it and LeagueRaINi's #1026 to larp-amd;
+  the console sampler's secondary level bias (CLANCY_SECOND_LOD_BIAS) goes
+  back to hodenbaer's pull request #1578 to it, through VIctory Bogdy below.
+  This credit was left out of the NOTICE of 1.9.0, 1.9.1 and 1.9.2 by
+  mistake; the work it names was in those versions.
+- Changes from larp's main (https://github.com/larpcity/larp, v1.4-rc.1),
+  carried here: #6282 (an integrated GPU's pool budget by its memory budget,
+  by ExzoTikStyle), #6164 (the sun shadow tile count replacement, by
+  lysergia25), #6475 (no replacement shader keeps a function out of line, by
+  Yahia Kemari), and #6611, #6458, #6453 and #6457 (DLSS preset K on RTX 20
+  and 30 cards, the world's load pipelines kept by commit headroom, draws
+  counted per list, mip handles' textures made ahead of the drain, by
+  Dr.Jumbled). GPL-3.0-or-later.
+- Fixes from larp's main (https://github.com/larpcity/larp) up to 15/12/2026,
+  rewritten for this tree in 1.9.2: shader translation (image address counts
+  and gradients, half-precision rounding, signed overflow, ray queries, cube
+  samples, dot products), runtime fixes (texture aliases, buffer view slots,
+  copyable footprints, samplers, list guards, pipeline recovery), and
+  performance work (ray tracing updates and barriers, copy checks, mip
+  barriers, fed heap copies, the pager's refusals, the settings menu and
+  overlay, audio conversion, texture detiling in bands, translation and
+  pipeline keys, DLL loading). GPL-3.0-or-later.
+- Ideas read in other GPL-3.0 trees and written anew here in 1.9.2, no code
+  taken: bandaid (https://github.com/dasidk/bandaid, by dasidk): mesh
+  pipelines used once on their worker, whole-buffer zlib inflate; jaxe
+  (MrEikka): the title's thread priorities held at above normal, saves
+  written off the title's thread, denormals flushed on audio threads, the
+  drawn pipeline list kept whole on large PCs; SHADDER
+  (https://github.com/shadder6/SHADDER, by shadder6): fewer helper threads on
+  small processors, upload memory made ahead.
+- VIctory Bogdy (https://git.gtahub.st/ByBogdy/victory-bogdy, by ByBogdy),
+  GPL-3.0-or-later, v2.4.0, carried here in 1.9.3: the console's 16-bit
+  depth bias scaled to the host's 24-bit depth (CLANCY_D16_BIAS), and the
+  console sampler's secondary level bias added to the first
+  (CLANCY_SECOND_LOD_BIAS), which it took from hodenbaer's pull request
+  #1578 to VODKA.
+- PS5 Pro Preset (https://git.gtahub.st/mmc/PS5-Pro-Preset, by mmc),
+  GPL-3.0, after Feroz's graphics preset: the game's options of the
+  launcher's PS5 Pro profile (apps/clancy-launcher/src/system.rs, PS5_PRO),
+  in 1.9.3.
+- The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
+  option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
+  ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix
+  (GPL-3.0-or-later, ported by maxdoorman); the story flags and their seasons
+  from VI-Patch's Weather fix (ZiZc3, TaPiOn-, idarius).
+- The trees named in the NOTICE of the earlier Clancy (branch
+  perf/optimization of this repository), for the work brought over from it.
+
+XCL (GPL-2.0-only) was read for behaviour by earlier trees in this chain; no
+code of it is here.
+
+Third-party code with its own notices: D3D12 Memory Allocator
+(crates/clancy-gpu/d3d12ma, MIT, AMD) and NVIDIA Image Scaling
+(crates/clancy-gpu/src/nis, MIT, NVIDIA); their license files are beside them.
+The launcher's font is Barlow (apps/clancy-launcher/assets/fonts, SIL Open
+Font License 1.1, by The Barlow Project Authors; OFL.txt is beside it).
+
+Linked into the clancy binary: libdeflate (https://github.com/ebiggers/libdeflate),
+MIT, "Copyright 2016 Eric Biggers, Copyright 2024 Google LLC", built from
+source through the libdeflater crate (Apache-2.0), for the DirectStorage
+workers' zlib inflate (crates/clancy-hle/src/modules/dstorage/inflate.rs).
+
+Fetched by the launcher on the player's computer, not in Clancy's zip:
+truekeys (https://github.com/FiveNine/truekeys), by FiveNine, GPL-3.0, for the
+native keyboard and mouse controls (its release's files and licences are kept
+in bin\truekeys; apps/clancy-launcher/src/nativekeys.rs runs its installer).
+
+Changes in this tree were made with Claude Code (https://claude.com/claude-code).
+
+This repository contains no game files, code or assets, and it is not
+affiliated with or endorsed by any game's developer or publisher.
+
+
+=======================================================================
+
+# Notices and credits
+
+Darner is free software under the **GNU General Public License, version 3 or later** ([LICENSE](LICENSE)). This file is the one place where the projects Darner's code comes from are named. Elsewhere in the code and docs they are called "the original base", "an earlier fork" or "an earlier project".
+
+## Where the code comes from
+
+- **The original base:** the `larp` source by CNF, commit `1c2a608` (GPL-3.0-or-later).
+- **The new base (branch `base-next`):** LarpCity, `github.com/larpcity/larp`, branch `main` at commit `0fb659f67` (GPL-3.0-or-later), which was built on the original base. Darner renamed it (crates, program, folders and `DARNER_*` switches) and carries its own changes on top.
+- **The water transmission safeguards** (`shaders/replace/6871d6e4b3ac9a10.compute.hlsl`: non-finite sums skipped, slice writes guarded, the extrema vote limited to marching lanes): by GCSC666 (Water Test W1), taking selected numerical safeguards by GIMZZY from funk-larp v1.5.2 (`github.com/funkyraptorzz/funk-larp`, GPL-3.0-or-later).
+- **Earlier Darner:** the Darner `main` line on git.gtahub.st/TrustNo1/Darner (GPL-3.0-or-later). Its features are ported onto the new base as listed in [CARRY.md](CARRY.md).
+- **Earlier forks named by commit in code comments:**
+  - VIctory by Marvisak and contributors, `github.com/Marvisak/VIctory` (GPL-3.0-or-later), and these forks of it:
+    - VIctory-xmem (lobomfz)
+    - victory-8gb (CuteBooty)
+    - VIctory-Hydra (ToLIManl)
+    - ReVIctory (staticman256)
+    - DexNom's VIctory
+    - VIctory-RTX
+    - longroad
+  - Commits by cool_fox and Bruno Magalhães in VIctory.
+  - FoxHound.
+- The **empty record pool guard** (`heap_events::record_rebuilt`: a 48-byte record rebuild waits while the title's record pool has no free record, instead of writing at address 0) follows a mitigation by LinkoArts (commit e0d4488) and Jaxe, from a larp issue report (#6419); ported by GCSC666 (PR #1132).
+- **Vodka** by skuza, `git.gtahub.st/skuza/vodka` (GPL-3.0-or-later), another fork of the new base on the same game build: the crowd and traffic density hooks and their scaling (`darner_hle::population`); the draw distance that scales object detail distance, grass detail distance and small object cull size together (`darner_game::settings::draw_distance_value`); the heat haze left out on its own, the early composites' and scattering programs' patterns (`darner_shader::emit::postfx`); the RCAS sharpener after DLSS (`darner_gpu::sharpen`); the AVX2 in-place copy path and `rep movsq` bulk copy (`darner_gpu::safecopy`, `DARNER_SAFECOPY_AVX2`); the four-part split of large indirect dispatches that covers the final gather at native 4K (`darner_gpu::indirect::SPLIT`); the thick 3D texture layout where each depth slab holds the whole mip chain, as addrlib lays it out (`darner_formats::texture`), from its pull request 991 by oVolkra (`github.com/skuza-oss/vodka`), itself after LarpCity pull request 4123.
+  - **Frame Warp** (`darner_gpu::dlss::framewarp`: the camera prediction, the mirrored edge margin, the DLSS frame generation pairing with its bidirectional distortion field, the guards and resets, the reach setting and the status) and the **Reflex** changes (`darner_gpu::reflex`: Reflex on while DLSS frame generation runs, NVAPI only on an NVIDIA card, the presenting frame cleared after each present): ported from Vodka by skuza, `git.gtahub.st/skuza/vodka` (also `github.com/skuza-oss/vodka`, GPL-3.0-or-later). Its Frame Warp is adapted from **tomk134's vodka-fw**, <https://github.com/tomk134/vodka-fw> (GPL-3.0-or-later): Build 21, commit `0ede3b2` (<https://github.com/tomk134/vodka-fw/blob/0ede3b2/patches/vodka-v0.7.3-framewarp.patch>: the stick velocity predictor, the mouse slow-pan smoother, warp timing normalization, the slow-turn fade, the eased calibrator weight and the enabled-mode defaults) and the fw4 patch at `02792df` (<https://github.com/tomk134/vodka-fw/tree/02792df2492a711c77b4903384f251dcb30741f6>: the camera controls, mirrored margins and field). Thanks to tomk134 (`tomgks#1371` on Fluxer). The online axis calibrator and trust gate come, by Vodka's credits, from `chasmlol/reflex2-framewarp-reshade`.
+  - The thick 3D address tests in `darner-formats` (`thick_3d_full_chain_matches_gfx10_slab_addresses`, `thick_3d_bc_blocks_match_gfx10_at_the_far_corner`), ported with Vodka 0.7.1's slab layout by GCSC666 (PR #1122): the slab addresses from larp issue #3845 and Altroo's compiled addrlib case from larp issue #4123.
+  - The **DLSS 5 neural rendering HDR10 bridge** (`darner_gpu::dlss::neural`, `neural.hlsl`: PQ/BT.2020 encoded to an 8-bit proxy around paper white, the model's change resolved back into the HDR10 picture, capped at 2x lift), from Vodka 0.7.5, ported by GCSC666 (PR #1124).
+- **Shader translator speedups** (`darner_shader`): ported from DropItLikeItsHot's larp line (`RicerBoy/DropItLikeItsHot`, GPL-3.0-or-later). The fast float lowering (`DARNER_FAST_FP`: `emit/bitcode/fastfp.rs`, its hooks in `emit/lower.rs`) is its hand port of Vodka 0.6.1 by skuza (`github.com/skuza-oss/vodka`, commit `a3afc7a`, GPL-3.0-or-later: the `fast` flags outside the strict cone, with Vodka's water foam fix and its strict position and depth cone); the clip and cull distances in the strict cone are DropItLikeItsHot's. The extra clean-up passes (`DARNER_OPT_MORE`: `emit/bitcode/opt/more.rs` and `more/`, their tests and the interpreter of random programs) are its hand port of ten of Vodka 0.6.1's translator passes (`collapse_invariant_wave_waterfalls`, `coalesce_raw_loads`, `rewrite_interval_scan_loops`, `hoist_heap_handles`, `fold_uniform_wave_reads` with `wave_uniform_set`, `narrow_raw_loads`, `fold_simple_diamonds` (after OceanDrive `73a5cfdb78`), `merge_linear_blocks`, `simplify_select_trees`, `dedup_barriers`), with DropItLikeItsHot's stricter conditions (loops that lanes leave apart, heap handles moved only on an index alike there, address bounds proved without the host's tables, the lookup loop shared over the lanes that run); the bounds they use (`upper_bound`) come there from LarpCity pull request 272 by uwutaube. The wide scalar and global loads (`DARNER_SMEM_VEC`: `emit/lower.rs` `raw_load_dwords`, and its card test) are by sozialamt, from pull request 354 on `RicerBoy/DropItLikeItsHot` (GPL-3.0-or-later).
+- **The camera's turn limit** (`darner_game::hooks::Hooks::turn_limit`, fast-turn motion vectors): found by SASKOMANDO in SAS CNF LARP LAUNCHER 1.4.2 (GPL-3.0, its `sas` branch, `3c3ed03`); taken as the patch in LarpCity pull request 3362 by moistman7 (`github.com/larpcity/larp`, GPL-3.0-or-later).
+- **Xbox impulse triggers** (`darner_hle::impulse`): ImpulseTriggersVI by okone1995, `github.com/okone1995/ImpulseTriggersVI`, commit `5256d9d` (GPL-3.0): the vehicle feedback model and its defaults, the script functions it reads and the way their handlers are recognised; its call context layout is adapted there from gta6master (MIT, Copyright (c) 2026 gta6master contributors).
+- **The trainer** (`darner_hle::trainer`, F1 > Trainer): **worldsmith by worldsmithh** and the worldsmith contributors, WorldSmithTrainerVI, `git.gtahub.st/WorldSmith/WorldSmithTrainerVI` (GPL-3.0-or-later): its options, the script functions each one calls with their arguments, flags and values, and the script-function hashes it names (each matched against build 1.0.2.1 here). Its attribution notice, kept as its section 7(b) additional term asks:
+  > worldsmith (this menu, its features, its loader, its installer scripts, and the addresses, signatures and methods worked out for it) is by **worldsmithh and the worldsmith contributors** (<https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI>). Banner, logo and menu theme art by **Cavs**. Licence: GPL-3.0-or-later. Code and facts it takes from other projects keep their own credits and licences, named in the code and in the README.
+  >
+  > Additional term (GPL-3.0 section 7(b): preservation of author attributions): every copy, fork, port, translation, adaptation or other work that takes code, addresses, signatures, methods or texts from this source must keep this notice and must visibly credit **"worldsmith by worldsmithh"** (and **Cavs** where the art is used) in its documentation and in its about / credits text, including any in-game credits screen.
+
+  No art of it is used. The script-function hashes it lists come, by its own data file, from the VISE project's published natives list for build 1.0.2.1.
+- **Behavioural reference:** XCL by ivall and contributors, `github.com/ivall/xcl` (GPL-2.0-only). It was used as a reference for behaviour; no XCL code is included.
+- **Other forks of the base credited upstream:** larp-amd (iceboerg00, Bov3rs), VIda-LARP (Zelbrad), larp-amd-linux (StormicK, MrStuffnStuff).
+
+## Contributors credited by the new base
+
+- **Core reviewers, GPU, shaders, memory and stability:**
+  - vanya890, ZerefDragnee1l, Kal0s-design, weidana678-star, snakeed, erdtreefaithful, yyc160
+  - kadiratesdev, ambrosia-works, Lakanya, smacket-dev, prikhi, SteamEngineAmur, ExzoTikStyle
+  - unluckiestly, mikakod, az1111mb, HolyRoses, DriifterSelf, Logan1h, iws322112, rtho782, kirksw
+- **AMD RDNA debugging:** Dyll-Dot, Skilletz-ttv, Spo7ty.
+- **Linux, SteamOS and Proton:** cadae, r32601366.
+- **Controls, input, ultrawide, UI and localisation:**
+  - greedtv92, IndianStalker, Kassadd, 860776819, Logard0, Lynat1k
+  - Wraithstalker90, H-Bole, Magn-coder, SheppardX, Omnicrash, compl3xity1337
+- **AmericasLauncher runner entry:** u/xI_AM_AFRICAx.
+
+## Protocol references
+
+- **DualSense haptics over Bluetooth** (`gameinput/playstation.rs`, `bt_haptics_report`): the
+  output report layout follows SAxense by Sdore (https://apps.sdore.me/SAxense, MPL-2.0). No
+  code was copied; the report is written from its description.
+- **NVIDIA Reflex Frame Warp** (`darner_gpu::dlss::framewarp`): the runtime's NGX feature
+  number, its parameter names and the order of its two cameras follow reflex2-framewarp-reshade
+  by chasmlol (`github.com/chasmlol/reflex2-framewarp-reshade`, MIT, Copyright (c) 2026
+  chasmlol). No code was copied; Darner's pass is its own.
+
+Darner's own contributors are in the git history.
+
+## Third-party files not in this repository
+
+These are redistributable SDK files that a release package supplies; each stays under its own licence:
+- the D3D12 Agility SDK
+- NVIDIA DLSS and Streamline
+- AMD FidelityFX (FSR)
+- SDL3 (optional)
+
+NVIDIA's Frame Warp runtime (`nvngx_latewarp.dll`) is in no package: it is in no public NVIDIA
+SDK yet, so Darner neither ships nor downloads it. A player who wants Frame Warp supplies their
+own copy.
+
+The repository holds no game files, code or assets.
+
+
+=======================================================================
+
+Apache License
+Version 2.0, January 2004
+http://www.apache.org/licenses/
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+
+=======================================================================
+
+This software is available under 2 licenses -- choose whichever you prefer.
+
+------------------------------------------------------------------------------
+ALTERNATIVE A - MIT License
+
+Copyright (c) 2022 Sergii Kudlai
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------------
+ALTERNATIVE B - The Unlicense
+
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or
+distribute this software, either in source code form or as a compiled
+binary, for any purpose, commercial or non-commercial, and by any
+means.
+
+In jurisdictions that recognize copyright laws, the author or authors
+of this software dedicate any and all copyright interest in the
+software to the public domain. We make this dedication for the benefit
+of the public at large and to the detriment of our heirs and
+successors. We intend this dedication to be an overt act of
+relinquishment in perpetuity of all present and future rights to this
+software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <https://unlicense.org>
+
+
+=======================================================================
+
+MIT License
+
+Copyright (c) 2026 HolyRoses
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+=======================================================================
+
+MIT License
+
+Copyright (c) 2026 Sergey Aksenov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+=======================================================================
+
+# Third-party notices
+
+## bcpack-rs
+
+fast-bcpack is a fork of bcpack-rs by Ahmet Dedeler
+(https://github.com/Ahmet-Dedeler/bcpack-rs, https://ahmetdedeler.com), revision
+`95da8ca`. The files that began there keep its header. It is used under the
+following license:
+
+```
+MIT License
+
+Copyright (c) 2026 Ahmet Dedeler
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Microsoft silicon-rans
+
+`src/tables.rs` contains the rANS model tables (`base_table`,
+`freq_table`, `rf_table`, `rs_table`, `rn_table`) of `mdu_minirans.v` from
+https://github.com/microsoft/silicon-rans (commit 2f6827d), generated by `tools/gen_tables.py`.
+The per-lane decoder in `src/rans.rs` is a port of that file's `decoder`
+module. It is used under the following license:
+
+```
+MIT License
+
+Copyright (c) Microsoft Corporation.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE
+```
+
+## Xbox2Windows BC2 reconstruction
+
+The BC2 reconstruction in `src/bc2.rs` is adapted from Xbox2Windows
+(https://github.com/R0Y00/Xbox2Windows/pull/3293, revision
+`d049001ab9a906588f47868277b77e9a00e27053`), as Darner ported it, under the
+following license:
+
+```
+MIT License
+
+Copyright (c) 2026 Xbox2Windows contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## gta6x BC6H reconstruction
+
+The BC6H reconstruction is adapted from gta6x by HolyRoses
+(https://github.com/HolyRoses/gta6-explorer), under MIT.
+Copyright (c) 2026 HolyRoses. The complete notice is in `LICENSE-gta6x`.
+
+## bcdec BC6H layouts
+
+The public BC6H field layouts are adapted through
+gta6x from bcdec by Sergii "iOrange" Kudlai (https://github.com/iOrange/bcdec),
+Copyright (c) 2022 Sergii Kudlai, MIT or Unlicense. See `LICENSE-bcdec`.
+This attribution covers the public BC6H layouts, not BCPack predictor tables.
+
+
+
+=======================================================================
+
+# NOTICE
+
+VIctory Bogdy is a modified version of the following GPL-3.0 programs:
+
+- VODKA v0.7.3 (commit 8ae22b02; ported by feature into V2.4, see below; base v0.7.1, commit 0585b40, merged
+  into V2.3; earlier bases v0.7.0, commit ad61e45, and v0.6.3, commit b419376), by skuza and contributors -
+  https://github.com/skuza-oss/vodka - GPL-3.0. v0.7.0 credits, among others, Altroo, kstaff123, rinsrevenge
+  and huesss (see its CHANGELOG.md).
+- vodka-rdna, by VGLALALA - https://github.com/VGLALALA/vodka-rdna - GPL-3.0 (Radeon RT/reflection fixes up to
+  v1.2.3, included in VODKA v0.7.0).
+- larp, by larpcity / gamingwithhomie and contributors (LarpCity) - https://github.com/larpcity/larp
+  (source: git.larpcity.xyz) - GPL-3.0.
+- larp-amd, by iceboerg00 - https://github.com/iceboerg00/larp-amd - GPL-3.0 (AMD shader-compiler guard fdfe2bd
+  and AMD changes ported one by one).
+- Further AMD and shadow work carried in the bases above: SousaTrashBin, frontier, ReVictory-RDNA3, shadow9owo,
+  and recompdev/Tequila v0.2.0 (Xmarc: shadows and the pipeline retention fallback).
+
+Comments in the source name the original projects only through this file: names of other projects in code
+comments, logs and the interface were replaced with neutral wording.
+
+Modified files: VIctory Bogdy changed these sources (identifiers renamed from larp/vodka to bogdy, AMD changes,
+identity) starting 2026-12-12, rebased on VODKA v0.7.0 on 2026-12-13; the ported changes are listed below, file by file.
+
+- Project ReVIve - GPL-3.0: frame generation pacing helpers (pacing from GPU completion, late-pacer skip of superseded
+  generated pictures, shown-pictures meter), as adapted in vodka-rdna 1.2.1 (commits 9cbe23f, 4bc17a6, 7215234).
+- iceboerg00/larp-amd - GPL-3.0: AMD FidelityFX frame generation swap chain path (`BOGDY_FSR_FG_PROXY`, crates/bogdy-gpu
+  src/fsrfg_proxy.rs: swap chain wrap, generation and present callbacks, interface drawn over every shown picture,
+  pause before presenting without inputs), from larp-amd 4.5 / PR #622 (2629ebfe, a4d98c24) via VIctory V2.1
+  (cce936ad, b34e834a); default on RX 9000 from the idea and measurements of larpcity/larp PR #3624 (not its code).
+
+V2.2 performance ports (GPL-3.0 / GPL-3.0-or-later, adapted and renamed):
+- vodka-rdna PR #79 (Sting Zhang), from VictoryX-dev/Revive PR #106 and MrEikka/jaxe: direct fed heap auto-on with
+  GPU upload heaps, task-graph join wake, short wait spin.
+- larp PR #6455 (aptenstudio): in-play pipeline waits split into created from blob and compiled (re-implemented).
+- larp-amd amd-4.7.3 (3b762b7): a pipeline hold in which nothing is made for minutes ends with a log line.
+- vodka PRs #1398 and #1401 (JustLuckyRobotics): streaming budget re-checked under the pager lock, fewer atomics on
+  full pager releases (cherry-picked).
+- vodka-rdna PR #80 (Sting Zhang), from VictoryX-dev/Revive PR #107: adaptive DirectStorage staging and worker cap,
+  longer spare upload arena retention (as opt-in switches).
+- larp 336c190 (Xyzstk, #3392): repeated checksum/fetch dispatches coalesced for disjoint buffer writes.
+
+V2.3 fork fixes (GPL-3.0, adapted and renamed):
+- larp 98afe781 (#4123, volkra; found by garlique): whole mip chain per depth slab of thick 3D textures.
+- skuza-oss/vodka PR #1578 commit 22272e8a (hodenbaer; #1099 ilovetoscam; larp b43e9f4e, mythical): secondary
+  console LOD bias.
+- larp 3f516a15 (#6026, #6271, aptenstudio, Duan, yahiake, mihalij): zeros for pooled textures the title discards.
+- VGLALALA/vodka-rdna 9cd83d0 (v1.4.1-pre.1; VRAM part also vodka PR #1377): deferred in-place TLAS swap, global
+  UAV barriers, streaming pressure and heap release past the system's VRAM budget.
+- shelbykb2/larp-rx6800 1529774d32 (shadow9owo): 4095-candidate end for ray query loops in 20 replacement shaders.
+- skuza-oss/vodka PR #2460 (hodenbaer; open, not merged when taken): both Wave32 halves of a Full local shadow tile
+  decide together, in `shaders/replace-amd/07c93bfb77fecebb.compute.hlsl` behind `BOGDY_SHADOW_TILE_MERGE` (off).
+- larp fad4e5d2 (#6555, vanya890, ows): streaming loads for unsent mip reads from upload memory.
+
+V2.4 fork ports (GPL-3.0, adapted and renamed):
+- VGLALALA/vodka-rdna 20b03d5 (v1.4.1-pre.2): FSR host resources found before the dispatch's transitions; the XeSS
+  reactive mask (BOGDY_XESS_REACTIVE); crash diagnostic switches kept out of the warm manifest.
+- MrEikka/jaxe 7f9a303 (v2026.12.13.1, GPL-3.0-or-later): "all remaining" mip, slice and plane ranges clamped;
+  BOGDY_MESH_WAVE32; BOGDY_BARRIER_FENCE=precise (`analyze_barrier_uav_fences`, upstream #5513) in
+  `crates/bogdy-shader/src/emit/lower.rs`.
+
+V2.4 larp ports (LarpCity/larp, GPL-3.0, adapted and renamed):
+- 5bbbfdb6 (#6659, RussianSanta12): yield, not park, on streaming-pool refusal streaks (BOGDY_REFUSAL_PARK=1: old).
+- 0d8cd4ec (#3237, #3438, ExzoTikStyle): second chance for views without a resource that are asked for again.
+- 35746f06 (#4871): negative ray TMin clamped in seven replacements of the AMD set.
+- f93a07e9 (mynzjerko): legacy barriers hold the depth twins and owned textures they name.
+- 29028088 (#6640) and 22e84b85 (#6448, yahiake): execution-only switches keep the warm manifest.
+
+## Linux run scripts (V2.4, `linux/`)
+
+- How the program runs under Proton (Wine paths, Proton choice, pressure-vessel paths, the Microsoft compiler
+  download and its pinned SHA-256s, the log file) follows the `linux/` scripts and `LARP_LOG_FILE` of
+  skuza-oss/vodka v0.7.3 (8ae22b02, GPL-3.0), which credit XiRIseven (#204), LarpCity and HadesX23 (#1103).
+- Windows 11 reported to the program for AMD frame generation, and naming the GPU choice: from
+  Mhyster/vodka-linux-amd (288b338, GPL-3.0) - https://github.com/Mhyster/vodka-linux-amd.
+
+V2.4 ports from VODKA v0.7.2 and v0.7.3 (skuza-oss/vodka, GPL-3.0, adapted and renamed; pull request numbers are
+upstream's):
+- BCPack decoding through fast-bcpack 0.2.0 (#470, SergeAx). fast-bcpack is MIT OR Apache-2.0, a fork of
+  bcpack-rs (MIT); its rANS tables come from microsoft/silicon-rans (MIT).
+- DirectStorage burst workers and batched writes of the decoded store.
+- List translator scheduling (#2091), subrender worker defaults, XMA audio buffer lifetime and atomic context
+  updates (#416), release of emptied card heaps on a thread of its own, GPU detile scratch pool (#1310).
+- Texture compaction on its worker thread and shared lock for the texture store (JamesCicada #1675, hodenbaer #1580).
+- Keyboard input returned after closing the menu, and reachable actions with the automatic pad layout.
+- Guard of the arena's use counter (borxR #1689).
+- DLSS 5 neural rendering, NVIDIA-signed model only (bangforyourbuck-sudo #479, somacoder #272; earlier work by
+  Git-Uzair and morphberry, HDR by Giuseppe Barchetta, resolution scaling by Jx275).
+
+Intel Arc support, experimental (not tested on an Arc card by this project): LarpCity/larp 1.4 (GPL-3.0,
+daa8e617, #6591), adapted and renamed, Intel hosts only. Its authors named in larp's history: MaxiMaster3557
+(cnf-bogdy-arc-b580: command memory, mesh rest, empty top level, exposure flush, committed-hit guard), Zum0DePapaya
+(no-op blend of masked targets, #3990), emil-011 (exposure wait pair, #1156), and Arc VI's bogdy-on-arc for the
+Alchemist measurements. Taken: Intel adapter detection, killed lanes leaving at the kill, no runtime background
+shader work, pipeline workers by memory, retired pipelines, no-op blend, exposure waits, empty top level made whole,
+one allocator a list, barycentric emulation (bary_gs.rs), ray-query committed-hit guard, LDS wave fence.
+
+## Ported code
+
+Source comments that say "Ported code: see NOTICE.md" refer to this table. Origins are given as the source
+comments recorded them when the code was taken. Where the source comment did not state a licence (DILIH,
+OceanDrive, DarlingLucia, longroad, VIctory-RTX, VIctory-Belobug-AMD, foxhound), the origin is a fork of the
+GPL-3.0 base programs and is listed as GPL-3.0 on that basis. This program is GPL-3.0 as a whole. "upstream" means the base programs listed at the
+top of this file.
+
+| Our file(s) | Origin | Author(s) | Licence | Version / commit |
+|---|---|---|---|---|
+| crates/bogdy-game/src/hooks.rs (`AimVignette`), apps/bogdy/src/hooks.rs (`aim_vignette`) | Darner `crates/darner-loader/src/vi_patch.rs` (git.gtahub.st/trustno1/Darner); effect from ZiZc3's VI-Patch for the PS5 build (github.com/ZiZc3/VI-Patch), by way of VIda | TrustNo1; ZiZc3 | GPL-3.0 | release v2026.12.04.01 |
+| crates/bogdy-shader/src/emit/postfx.rs, crates/bogdy-gpu/src/shader_cache.rs (screen effects left out), crates/bogdy-shader/src/emit/mod.rs (`translate_plain` order) | Darner `crates/darner-shader/src/emit/postfx.rs`, `darner-gpu` `shader_cache`; Darner took it from VIda (`victory-shader` `emit`), the vignette from a VIctory-MTrv0-Ultra build (2026-11-29), the gradient after ZiZc3's VI-Patch "No Dark Edges" | TrustNo1; ZiZc3 | GPL-3.0 / GPL-3.0-or-later | release v2026.12.04.01 |
+| crates/bogdy-game/src/prompts/font.rs | Darner (tyr0nsur/Darner) `crates/darner-game/src/prompts/font.rs` | tyr0nsur / TrustNo1 | GPL-3.0-or-later | v2026.12.04.01 |
+| crates/bogdy-loader/src/callhook.rs | Darner `darner-loader` `callhook.rs` | TrustNo1 | GPL-3.0 | v2026.12.04.01 |
+| crates/bogdy-hle/src/mouselook.rs, crates/bogdy-hle/src/native_actions.rs (map/menu mouse) | Darner `mousehook.rs` (mouse aiming, map and fwui hooks, defaults) | TrustNo1 | GPL-3.0 | v2026.12.04.01 |
+| crates/bogdy-hle/src/modules/gameinput/menumouse.rs | Darner `gameinput.rs` | TrustNo1 | GPL-3.0 | v2026.12.04.01 |
+| crates/bogdy-hle/src/modules/gameinput/mnk.rs | Darner `mnk.rs` | TrustNo1 | GPL-3.0 | v2026.12.04.01 |
+| crates/bogdy-gpu/src/hdr.rs | Darner / bandaid `hdr.rs` | TrustNo1; bandaid | GPL-3.0-or-later | v2026.12.04.01 |
+| crates/bogdy-gpu/src/dlssfg.rs (vector scale, DLSS-G status and stuck switch-off) | Darner | TrustNo1 | GPL-3.0 | v2026.12.04.01 |
+| crates/bogdy-gpu/src/watch.rs (`BOGDY_GUARD_HOT`) | Darner fork (`DARNER_GUARD_HOT`) | TrustNo1 | GPL-3.0 | commit de5c6f678 |
+| crates/bogdy-shader/src/ir.rs (water mosaic fix) | Darner (`water_shading:CS_TransmissionVolumetrics_Tiled`) | TrustNo1 | GPL-3.0 | v2026.12.04.01 |
+| crates/bogdy-shader/src/emit/lower.rs (`BOGDY_BVH_FENCES`, builder atomic ordering) | VIctory-Belobug-AMD; Darner `builder_fences` | their authors; TrustNo1 | GPL-3.0 | 72e748ea; v2026.12.04.01 |
+| crates/bogdy-shader/src/emit/lower.rs (NVIDIA host float forms, native med3 clamp) | longroad; VIctory-RTX; foxhound; Darner | their authors | GPL-3.0 | longroad 630bdb4, VIctory-RTX 7ef45ba4 |
+| crates/bogdy-game/src/hooks.rs, apps/bogdy/src/hooks.rs (camera turn limit, `BOGDY_TURN_LIMIT`) | SAS CNF BOGDY LAUNCHER 1.4.2, via upstream #3362 | SASKOMANDO | GPL-3.0 | 3c3ed03 |
+| apps/bogdy/src/weather.rs, crates/bogdy-game/src/hooks.rs (`Weather`) | sov87/bogdy-weather-fix (https://github.com/sov87/bogdy-weather-fix; its patch targets `bogdy-dilih` `rel/1.2.2`) and upstream PR #3715 | sov87; maxdoorman | GPL-3.0-or-later | 4a675df |
+| apps/bogdy/src/hooks.rs (slot changes / free-node test, #344) | upstream #709, based on lobomfz/VIctory-xmem#466; upstream ports by Kal0s-design and rinsrevenge | deebsy; vMohammad24 | GPL-3.0-or-later | upstream #709 |
+| crates/bogdy-hle/src/modules/gameinput/haptics.rs | lobomfz/VIctory-xmem#273 `crates/victory-loader/src/haptics.rs` | lobomfz and contributors | GPL-3.0 | f9b5585 |
+| crates/bogdy-hle/src/modules/gameinput/ps5_trigger.rs, crates/bogdy-hle/src/modules/gameinput/playstation.rs (light bar effects) | lobomfz/VIctory-xmem#273 `pad_effects.rs`, `dualsense.rs` | lobomfz and contributors | GPL-3.0 | #273 |
+| crates/bogdy-hle/src/modules/gameinput/playstation.rs (DualShock 4 reading, rumble reports, CRC, tests) | FrancescoGelosoEterea/VIscosity `gameinput/hid.rs` | marquezini | GPL-3.0 | d8db7a0 |
+| crates/bogdy-hle/src/speeddrop.rs (idea and offsets; own implementation) | Jarvis-69 21x9-custom fork `crates/*-hle/src/speedtex.rs` | Jarvis-69 | GPL-3.0 | 27fc426d |
+| apps/bogdy/src/main.rs (mimalloc tuning), crates/bogdy-gpu/src/pipeline.rs (`BOGDY_SHED_DXIL`) | DarlingLucia (on the MiniXS v2.1 base; v2.1.1 low-spec preset) | DarlingLucia | GPL-3.0 | 03ad2d8 |
+| crates/bogdy-gpu/src/cullfirst.rs (`DILIH_CULL_FIRST`, `cullwatch`), crates/bogdy-gpu/src/texevents.rs (`DILIH_FILLED_LEVELS`, `DILIH_FILLED_WATCH`) | DILIH | DILIH authors | GPL-3.0 | - |
+| crates/bogdy-gpu/src/barriers.rs (same-sync merge, subsumption pass, test), crates/bogdy-gpu/src/host.rs (early copy drain), crates/bogdy-shader/src/emit/bitcode/opt.rs (`fold_simple_diamonds`) | OceanDrive (`victory-gpu` `barriers.rs`) | OceanDrive authors | GPL-3.0 | 58d4718b8b; 73a5cfdb78 |
+| crates/bogdy-gpu/src/xefg.rs | MrEikka/jaxe `crates/jaxe-gpu/src/xefg.rs` | MrEikka | GPL-3.0 | - |
+| crates/bogdy-gpu/src/antilag.rs (`BOGDY_ANTILAG_WITH_FG`, from its CHANGELOG findings) | LovelyCrybaby/thanos fork | LovelyCrybaby | GPL-3.0 | v5.6.0-rc3 |
+| crates/bogdy-gpu/src/framewarp.rs (median-window axis calibrator) | chasmlol/reflex2-framewarp-reshade | chasmlol | as published by that project | - |
+| crates/bogdy-gpu/src/dlssfg.rs (`BOGDY_FG_EVEN_START`) | larp-amd PR #1103 | iceboerg00 and contributors | GPL-3.0 | PR #1103 |
+| crates/bogdy-gpu/src/host.rs (`BOGDY_SWAPCHAIN_WINDOW`, idea only; via our V2.1 170e6e18) | larp-amd PR #218 | iceboerg00 | GPL-3.0 | PR #218 |
+| crates/bogdy-gpu/src/pipeline/compiler_guard.rs, crates/bogdy-gpu/d3d12ma/seh_guard.c | larp-amd AMD compiler guard, via upstream bbd26617 (v1.2.3) | iceboerg00 | GPL-3.0 | fdfe2bd |
+| crates/bogdy-gpu/src/host.rs (scheduling and hitch counters), crates/bogdy-shader/src/emit/by_hash/whole.rs (megafist-dragon rule, BOGDY #468) | recompdev fork | recompdev; megafist-dragon | GPL-3.0 | v0.1.0; 94e3ef88 |
+| crates/bogdy-gpu/src/pipeline/manifest.rs | larp `pipeline/manifest.rs` (gamingwithhomie69) | gamingwithhomie and contributors | GPL-3.0-or-later | - |
+| crates/bogdy-gpu/src/submitahead.rs, crates/bogdy-gpu/src/queue.rs (`Ahead`) | upstream PR #5706 | upstream contributors | GPL-3.0-or-later | PR #5706 |
+| crates/bogdy-hle/src/modules/gameinput/taps.rs | upstream | upstream contributors | GPL-3.0-or-later | a5be5808 |
+| apps/bogdy/src/mods.rs | upstream `apps/*/src/mods.rs` (the `mods\` loader only) | upstream contributors | GPL-3.0 | - |
+| crates/bogdy-ultrawide/ | VI-Ultrawide (https://github.com/outcome/VI-Ultrawide), see crates/bogdy-ultrawide/CREDITS.txt | outcome (LICENSE: PicaroDL) | MIT (crates/bogdy-ultrawide/LICENSE) | v0.1.11, b97f616 |
+
+Short references such as "upstream #1234" or "upstream 94e3ef8" left in comments point to pull requests and
+commits of the base programs above.
+
+Contributions: framepace (pull requests #152-#158 to ByBogdy/victory-bogdy: comparison sampler fix and its tests,
+input script world/repeat steps), kept with their authorship in the Git history.
+
+The whole program is distributed under the GNU General Public License v3.0 (see LICENSE).
+Copyright and license notices inside the source files are kept as received.
+Bundled third-party libraries keep their own licenses: third-party/libdeflate-1.27 (MIT), third-party/opus-1.5.2 (BSD),
+crates/bogdy-gpu/d3d12ma (D3D12 Memory Allocator, MIT).
+The release package also ships, unchanged, files of Microsoft (DirectX Agility SDK), AMD (FidelityFX SDK / FSR),
+Intel (XeSS SDK), SDL 3 and, when included, Bogdy Menu (MIT); their licences are in the package's licenses\ folder
+and listed in licenses\THIRD-PARTY.txt. The Visual C++ runtime is not included (licenses\VCRedist-NOTICE.txt).
+
+## Sources of ported code (moved here from source comments)
+
+- `crates/bogdy-formats/src/bcpack.rs`: state. See @wish131400's single-block streams (larpcity/bogdy#1855) and
+- `crates/bogdy-formats/src/bcpack.rs`: @SergeAx's fast-bcpack decoder (skuza-oss/vodka#470).
+- `crates/bogdy-formats/src/bcpack/tests.rs`: (larpcity/bogdy#1855), via @SergeAx in skuza-oss/vodka#470, GPL-3.0-or-later.
+- `crates/bogdy-formats/src/bcpack/tests.rs`: https://github.com/SergeAx/vodka/blob/f099b08011fc508d6c58969e36fb8616b28046ce/crates/bogdy-formats/src/bcpack.rs#L50-L62
+- `crates/bogdy-formats/src/texture.rs`: Each thick slab repeats the whole chain (oVolkra, VODKA #991,
+- `crates/bogdy-formats/src/texture.rs`: larpcity/bogdy#4123). Thin layouts have one depth slice per slab.
+- `crates/bogdy-formats/src/texture.rs`: Multi-threaded row-band detile for large (>= 16 MiB) mips (`larpcity/bogdy#3635`).
+- `crates/bogdy-formats/src/texture.rs`: larpcity/bogdy#3845. Per 16-slice slab, addrlib places one 64 KiB
+- `crates/bogdy-formats/src/texture.rs`: Altroo's compiled addrlib case on larpcity/bogdy#4123. Coordinates
+- `crates/bogdy-gpu/src/cardmem.rs`: (LarpCity PR #5691.)
+- `crates/bogdy-gpu/src/cardmem.rs`: LarpCity PR #5691: the streaming pressure.
+- `crates/bogdy-gpu/src/descriptor/host.rs`: VGLALALA/bogdy-rdna 1d86ea3. Keep the original flags and slot tracking:
+- `crates/bogdy-gpu/src/dlss.rs`: Adapted from ZerefDragnee1l's LarpCity #1558. The title can leave the
+- `crates/bogdy-gpu/src/dlss/bias_mask.rs`: Inspired by ZerefDragnee1l's LarpCity #1558. BOGDY normally supplies the
+- `crates/bogdy-gpu/src/fillclose.rs`: Adapted from SnakeD's larpcity/bogdy #5409 (07309a08, GPL-3.0-or-later).
+- `crates/bogdy-gpu/src/heaps.rs`: Isolate the buffer part of iguessrob's LarpCity #4574, following Fr4nzz's
+- `crates/bogdy-gpu/src/heaps.rs`: (LarpCity PR #5691: HEAP on a large card, SMALL_CARD_HEAP under 10 GiB.)
+- `crates/bogdy-gpu/src/host.rs`: Only GPU work is joined (Xyzstk, larpcity/bogdy#3392). Each CardRange
+- `crates/bogdy-gpu/src/host/card_compare_tests.rs`: The two declaration densities from Xyzstk's larpcity/bogdy#3392.
+- `crates/bogdy-gpu/src/mips.rs`: does not stall on D3D12MA::CreateResource (larpcity #3092).
+- `crates/bogdy-gpu/src/mips/maintenance.rs`: Adapted from MrHumanRebel's BOGDY #947 (LarpCity #5698, 660b25f9,
+- `crates/bogdy-gpu/src/ownedslab.rs`: Owned-copy slab placement defaults on (VGLALALA, bogdy#1634).
+- `crates/bogdy-gpu/src/pipeline/make.rs`: Reuse the completed key only for identical inputs (mlmarcus, LarpCity #2905).
+- `crates/bogdy-gpu/src/pipeline/make.rs`: VGLALALA #1161, bogdy-rdna #27 and v1.3.0 (#41, #47). The breakable-glass
+- `crates/bogdy-gpu/src/pipeline/manifest.rs`: Ported from LarpCity (`gamingwithhomie69/larpcity` `pipeline/manifest.rs`,
+- `crates/bogdy-gpu/src/pipeline/manifest.rs`: switches. Per-identity storage adapted from wh0am-i
+- `crates/bogdy-gpu/src/pipeline/manifest.rs`: (skuza-oss/vodka#1314).
+- `crates/bogdy-gpu/src/poolheap.rs`: Issue #215 / larpcity #1816 (hasmangreg, ivorycrayon): two alias-pool members
+- `crates/bogdy-gpu/src/resource/texture_at_cache.rs`: Bounded per-thread lookup adapted from Bud-Open (LarpCity #1279,
+- `crates/bogdy-gpu/src/rt.rs`: Adapted from iceboerg00/bogdy-amd 5414ec2 via VGLALALA/bogdy-rdna 6b35050
+- `crates/bogdy-gpu/src/rt.rs`: and VGLALALA's BOGDY #1160.
+- `crates/bogdy-gpu/src/shader_replace.rs`: 939 (ly05010419, LarpCity #5603): only bypass the Blackwell workaround
+- `crates/bogdy-gpu/src/shadow.rs`: Adapted from ExzoTikStyle's LarpCity #6291, based on ZerefDragnee1l's #3987.
+- `crates/bogdy-gpu/src/shadow.rs`: card_dirty takes its lock-free O(1) fast path (LarpCity #5646).
+- `crates/bogdy-hle/src/modules/apu.rs`: (LarpCity #3858). Otherwise another producer can send a packet before
+- `crates/bogdy-hle/src/modules/dsp.rs`: in the ring for the entire response (LarpCity #5132).
+- `crates/bogdy-hle/src/modules/dstorage.rs`: Reuse the lane's allocation across batches (larpcity/bogdy #1984).
+- `crates/bogdy-hle/src/modules/dstorage.rs`: buffer to avoid kernel writes into guarded pages (larpcity/bogdy #339).
+- `crates/bogdy-hle/src/modules/dstorage.rs`: Synthetic GDK vectors from @wish131400 (larpcity/bogdy#1855) via @SergeAx
+- `crates/bogdy-hle/src/modules/dstorage.rs`: (skuza-oss/vodka#470, GPL-3.0-or-later). See bogdy-formats/src/bcpack/tests.rs.
+- `crates/bogdy-hle/src/modules/dstorage/scratch.rs`: larpcity/bogdy #1544). Archive reads and decoded store hits use the same
+- `crates/bogdy-hle/src/modules/xmem.rs`: low 4 GiB even on a machine with ample RAM (DriifterSelf, LarpCity #736).
+- `crates/bogdy-hle/src/modules/xmem/placeholder_tests/wine_sentinel.rs`: Adapted from jfm1894, larpcity/bogdy #6330, 5cd31811882b24fa6d38fa0741f84838d44297f3.
+- `crates/bogdy-shader/src/emit/bitcode/opt.rs`: Adapted from hodenbaer's ped_searches fixture in skuza-oss/vodka#1489
+- `crates/bogdy-shader/src/emit/bitcode/opt.rs`: LeagueRaINi (bogdy-amd#1026) and VGLALALA (bogdy#1162).
+- `crates/bogdy-shader/src/emit/bitcode/opt/amd_branches.rs`: VGLALALA/bogdy-rdna 6b35050 and 1d86ea3. Keep other programs and WARP
+- `crates/bogdy-shader/src/emit/bitcode/opt/amd_branches.rs`: record search (LeagueRaINi, bogdy-amd#1026, VGLALALA, bogdy#1162).
+- `crates/bogdy-shader/src/emit/buffer_tests.rs`: Synthetic Wave64 compute programs adapted from LarpCity #6131. These exercise
+- `crates/bogdy-shader/src/emit/by_hash.rs`: VGLALALA/bogdy-rdna 6b35050 and iceboerg00/bogdy-amd 526e909. This loses
+- `crates/bogdy-shader/src/emit/by_hash/code.rs`: geektechniquestudios (larpcity/bogdy #2998), via rinsrevenge (BOGDY #404).
+- `crates/bogdy-shader/src/emit/lower.rs`: Masked wave64 port from LarpCity #5857 and #5459 via lucasreis1, bogdy-rdna #51.
+- `crates/bogdy-shader/src/emit/lower.rs`: LarpCity #6131. When lanes leave a loop independently, the two halves can
+- `crates/bogdy-shader/src/emit/mod.rs`: VGLALALA, bogdy-rdna #76. Keep v0.7.0's default pass mask on the
+- `crates/bogdy-shader/src/emit/mod.rs`: Adapted from VGLALALA/bogdy-rdna 91aa79c. Fast math can spread NaN/Inf
+- `crates/bogdy-shader/src/emit/mod.rs`: VGLALALA, bogdy-rdna #63 (v1.3.3, retained in v1.4.0). Keep this
+- `crates/bogdy-shader/src/emit/mod.rs`: Adapted from LarpCity #6131 and #6509. Never use a known unsafe split form on a
+- `crates/bogdy-shader/src/emit/partial_wave_tests.rs`: Adapted from lanjak's LarpCity #5459 tests via lucasreis1, bogdy-rdna #51.
+- `crates/bogdy-ultrawide/CREDITS.txt`: VODKA's ultrawide support (launcher: Graphics > Ultrawide, or BOGDY_ULTRAWIDE=1)
+- `shaders/replace/0aa7934094794dbf.compute.hlsl`: Adapted from iws322112, LarpCity #183 via lucasreis1, bogdy-rdna #51.

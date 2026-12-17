@@ -430,6 +430,11 @@ void frag_main()
         precise float _92 = _2185 * _1330;
         _1336 = asuint(((_2185 == 0.0f) || (_1330 == 0.0f)) ? 0.0f : _92);
     }
+#ifdef ZONX_CLEAR_EDGES
+    // Keep the original gradient in the exposure guide. Only the displayed
+    // colour bypasses the six edge multipliers (Darner da56be4).
+    precise float3 edgeFree = float3(_761, _762, _763);
+#endif
     uint _1370;
     uint _1371;
     uint _1372;
@@ -444,6 +449,9 @@ void frag_main()
         float _1349 = asfloat(_1336);
         float _1356 = saturate(mad(saturate(_1349), _1094.y, _1095));
         float4 _1359 = heap_tex2d(min(_9.Load(((_499 + 1152u) >> 5u) << 2u), NULL_SLOT)).Sample(_13, float2(TEXCOORD.x, TEXCOORD.y));
+#ifdef ZONX_CLEAR_EDGES
+        edgeFree = mad(_1359.xyz - edgeFree, _1356, edgeFree);
+#endif
         precise float _93 = _1359.x - _1156;
         precise float _94 = _1359.y - _1161;
         precise float _95 = _1359.z - _1170;
@@ -466,6 +474,11 @@ void frag_main()
     float _1407 = (_1394 || (_1404 == 0.0f)) ? 0.0f : _98;
     precise float _99 = 0.7153999805450439453125f * _1397;
     float _1412 = mad(0.07209999859333038330078125f, _1407, mad(0.2125000059604644775390625f, _1402, _99));
+#ifdef ZONX_CLEAR_EDGES
+    _1402 = (_1394 || edgeFree.x == 0.0f) ? 0.0f : _1392 * edgeFree.x;
+    _1397 = (_1394 || edgeFree.y == 0.0f) ? 0.0f : _1392 * edgeFree.y;
+    _1407 = (_1394 || edgeFree.z == 0.0f) ? 0.0f : _1392 * edgeFree.z;
+#endif
     precise float _100 = 0.039999999105930328369140625f + _1412;
     precise float _101 = 1.0f / _100;
     precise float _102 = 0.039999999105930328369140625f * _101;

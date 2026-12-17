@@ -15,103 +15,137 @@ sealed partial class ZonXForm : Form
 {
     sealed class Option
     {
-        public string Name, Key, Help;
+        public string Name, Key, Help, Sample, Group, Section, Alias, Custom;
         public string[] Values, Tokens;
         public bool IsSwitch {get{return Tokens.Length==2&&Tokens[0]=="On"&&Tokens[1]=="Off";}}
         public int Saved;
         public int Index, Initial;
         public string Value { get { return Values[Index]; } }
-        public Option(string name,string key,string values,string help) {
+        public Option(string name,string key,string values,string help,string sample=null) {
+            Sample=sample;
             Name=name; Key=key; Values=values.Split('|'); Help=help;
             Tokens=(string[])Values.Clone();
         }
     }
 
-    const int DisplayPage=1,InputPage=5,AdvancedPage=6;
-    readonly string[] pages={"Quick setup","Display","Graphics","Performance","HUD & camera","Controls & tools","Advanced"};
+    readonly string[] pages={"Play","Graphics","Controller","Performance","Advanced","Advanced Graphics"};
     readonly Option[][] options={
         new[]{
-            new Option("Input method","CONTROLS","Automatic|Mouse & keyboard|Xbox controller|PlayStation controller|Gamepad (auto icons)","Choose gameplay controls and button icons. Mouse and keyboard always work in F10."),
-            new Option("AMD GPU generation","AMD_GEN","Auto|RDNA 2|RDNA 3|RDNA 4","Auto detects your GPU. RX 6000 uses RDNA 2, RX 7000 uses RDNA 3 and RX 9000 uses RDNA 4."),
-            new Option("Console profile","SeriesS","Series X|Series S","Choose the console profile."),
+            new Option("Resolution","RESOLUTION","Default|1280x720|1664x936|1920x1080|2560x1080|2560x1440|3440x1440|3840x1080|3840x1200|3840x1600|3840x2160|5120x1440","Choose the resolution sent to your monitor."),
             new Option("Base FPS limit","FRAME_RATE","30|40|60|120|240","Limits the frames the game renders each second. Frame generation can increase the displayed FPS."),
-            new Option("Shader prewarm","NoPrewarm","Prewarm before play|Skip prewarm","Prepare shaders and pipelines before starting for smoother gameplay."),
+            new Option("Input method","CONTROLS","Automatic|Mouse & keyboard|Xbox controller|PlayStation controller|Gamepad (auto icons)","Choose gameplay controls and button icons. Mouse and keyboard always work in F10."),
+            new Option("Prewarm shaders","NoPrewarm","Prewarm before play|Skip prewarm","Prepare shaders and pipelines before starting for smoother gameplay."),
             new Option("Intro video","Intro","Skip|Play","Play the intro video when the game starts.")
         },
         new[]{
-            new Option("Output resolution","RESOLUTION","Default|1280x720|1664x936|1920x1080|2560x1080|2560x1440|3440x1440|3840x1080|3840x1200|3840x1600|3840x2160|5120x1440","Choose the resolution sent to your monitor."),
-            new Option("Upscaler","UPSCALER","Default|DLSS|FSR|XeSS|DittoSR|Off","Choose a supported upscaler. Off uses the game's own scaling and ignores the render resolution."),
-            new Option("Render resolution","UPSCALER_SCALE","Default|Native|Ultra quality|75%|Quality|Balanced|Performance|Ultra performance","Choose how many pixels the game renders before upscaling. Native keeps the full resolution."),
-            new Option("Upscaler sharpening","SHARPENING","Default|0|0.1|0.2|0.3|0.4|0.5|0.6|0.7|0.8|0.9|1","Higher values sharpen edges. Zero disables sharpening."),
+            new Option("Window mode","DISPLAY_MODE","Default|Borderless|Windowed",""),
+            new Option("Resolution","RESOLUTION","Default|1280x720|1664x936|1920x1080|2560x1080|2560x1440|3440x1440|3840x1080|3840x1200|3840x1600|3840x2160|5120x1440","Choose the resolution sent to your monitor."),
+            new Option("Sync interval","SYNC_INTERVAL","Default|1|2|3|4",""),
             new Option("HDR10 output","HDR","Default|On|Off","Enable HDR10 on a compatible display."),
-            new Option("Exposure","EXPOSURE","Default|-2.0|-1.5|-1.0|-0.5|0.0|0.5|1.0|1.5|2.0","Adjust picture brightness in stops. Zero keeps the original exposure.")
-        },
-        new[]{
-            new Option("Texture detail","TEXTURE_DETAIL","Default|Full|1 level down|2 levels down","Lower texture detail to reduce video memory use."),
-            new Option("Crowd density","CROWD_DENSITY","Default|0%|25%|50%|75%|100%|125%|150%","Adjust pedestrian density. Higher values can increase CPU load."),
-            new Option("Traffic density","TRAFFIC_DENSITY","Default|0%|25%|50%|75%|100%|125%|150%","Adjust vehicle density relative to the game's normal traffic."),
-            new Option("Depth of field","DEPTH_OF_FIELD","Default|On|Off","Experimental. Turn off to keep distant objects in focus. May require shader preparation."),
-            new Option("Dark screen edges","DARK_EDGES","Default|On|Off","Experimental. Turn back on if you see square artifacts at the screen edges.")
-        },
-        new[]{
-            new Option("Frame generation multiplier","FRAME_GENERATION","Default|Off|2x|3x|4x|5x|6x","At 2×, one extra frame is displayed per rendered frame. Higher values can increase latency."),
-            new Option("Frame generation method","FRAME_GENERATOR","Default|DLSS|FSR|XeSS|MVFG|Ditto","Choose which technology creates extra frames. Use Auto to let ZonX choose a compatible method."),
-            new Option("FSR generation version","FSR_FG_VERSION","4.0.2|3.1.6","Only affects the FSR method. Keep the current version unless you see glitches."),
-            new Option("Separate HUD for FSR","FSR_FG_UI","On|Off","Keeps text and HUD elements sharp when FSR generates extra frames."),
+            new Option("Gamma","GAMMA","Default|0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30",""),
+            new Option("Exposure","EXPOSURE","Default|-2.0|-1.5|-1.0|-0.5|0.0|0.5|1.0|1.5|2.0","Adjust picture brightness in stops. Zero keeps the original exposure."),
+            new Option("Motion blur","MOTION_BLUR","Default|On|Off",""),
+            new Option("Upscaler","UPSCALER","Default|DLSS|FSR|XeSS|DittoSR|Off","Choose a supported upscaler. Off uses the game's own scaling and ignores the render resolution."),
+            new Option("Upscaler mode","UPSCALER_SCALE","Default|Native|Ultra quality|75%|Quality|Balanced|Performance|Ultra performance","Choose how many pixels the game renders before upscaling. Native keeps the full resolution."),
+            new Option("Sharpening","SHARPENING","Default|0|0.1|0.2|0.3|0.4|0.5|0.6|0.7|0.8|0.9|1","Higher values sharpen edges. Zero disables sharpening."),
+            new Option("Frame generation multiplier","FRAME_GENERATION","Default|Off|2x|3x|4x|5x|6x","Auto follows F10. Keep ZonX frame generation off when using OptiScaler frame generation. OptiScaler has its own switch."),
+            new Option("Frame generation method","FRAME_GENERATOR","Default|DLSS|FSR|XeSS|MVFG|Ditto","FSR and DittoSR support 2x. MVFG supports up to 6x. XeSS needs a restart. Available modes depend on hardware and installed libraries."),
+            new Option("Console profile","SeriesS","Series X|Series S","Choose the console profile."),
             new Option("AMD Anti-Lag 2","ANTILAG2","On|Off","Reduce input latency on supported hardware."),
             new Option("NVIDIA Reflex","REFLEX","Default|Off|On|Boost","Reduce latency on supported NVIDIA cards. Boost keeps clocks high.")
         },
         new[]{
-            new Option("HUD placement","HUD_PLACEMENT","Default|Centered|Screen edges","Keep the HUD near the center or move it to the edges on wide screens."),
-            new Option("HUD scale","HUD_SCALE","Default|50%|75%|100%|125%|150%","Adjust the size of the game's HUD."),
+            new Option("Input method","CONTROLS","Automatic|Mouse & keyboard|Xbox controller|PlayStation controller|Gamepad (auto icons)","Choose gameplay controls and button icons. Mouse and keyboard always work in F10."),
+            new Option("Button icons","PROMPTS","Match input|Use F10|Auto|Keys|Xbox|PlayStation","Use F10 to manage icons in game or choose a fixed style for every launch."),
+            new Option("Mouse sensitivity","MOUSE_SENS","Default|0.25|0.5|0.75|1|1.25|1.5|2|3",""),
+            new Option("Invert mouse Y","MOUSE_INVERT_Y","Default|On|Off",""),
+            new Option("Adaptive triggers","DS_TRIGGERS","Default|On|Off","Enable adaptive triggers on compatible DualSense controllers."),
+            new Option("Trigger intensity","DS_TRIGGER_STRENGTH","Default|Strong|Medium|Weak|Off",""),
+            new Option("Light bar","DS_LIGHTBAR","Default|Dynamic|Blue|Red|Amber|Magenta|White|Off",""),
+            new Option("Controller Haptics","DS_HAPTICS","Default|On|Off",""),
+            new Option("Haptics gain","HAPTICS_GAIN_DB","Default|0|4|6|8|10|12|14","")
+        },
+        new[]{
             new Option("Performance HUD at launch","PERF_OVERLAY","Saved setting|Off|Compact|Detailed","F9 cycles performance views while playing."),
-            new Option("First-person FOV","FIRST_PERSON_FOV","Default|70|75|80|85|90|95|100|105|110|115|120","Set the first-person field of view in degrees."),
-            new Option("Vehicle FOV","FIRST_PERSON_VEHICLE_FOV","Default|70|75|80|85|90|95|100|105|110|115|120","Set the first-person field of view while driving.")
+            new Option("Screen corner","PANEL_CORNER","Top left|Top right|Bottom left|Bottom right",""),
+            new Option("Overlay scale","PANEL_SCALE","50|60|70|80|90|100|110|120|130|140|150",""),
+            new Option("Background opacity","PANEL_OPACITY","0|10|25|35|50|65|75|85|95|100",""),
+            new Option("Background color","PANEL_COLOR","Black|Plum|Graphite|Navy|Petrol|Forest|Wine|Violet|Brown|Midnight",""),
+            new Option("Compact frame time & low","PANEL_SMALL_DETAIL","On|Off","Show frame time and the 1% low in Compact."),
+            new Option("Compact sparkline","GRAPH_MINI","On|Off","Show the last 90 frames in Compact. Choose Line or Bars in Graph."),
+            new Option("Trace style","GRAPH_STYLE","Line|Bars|Hidden",""),
+            new Option("Frame history","GRAPH_HISTORY","90|120|150|180|240|300|360","Number of frames on the detailed graph."),
+            new Option("Target line","GRAPH_TARGET","0|30|40|45|60|75|90|100|120|144|165|240","The dashed line marks the frame time needed for your FPS target."),
+            new Option("Highlight slow frames","GRAPH_SPIKES","On|Off",""),
+            new Option("Highlight above","GRAPH_LIMIT","6.9|8.3|10|11.1|13.3|16.7|20|25|33.3|40|50|100","Frames over this time use the slow frame color and count as hitches."),
+            new Option("Trace color","GRAPH_COLOR","Aqua|Pink|White|Lime|Amber|Blue|Violet|Red",""),
+            new Option("Slow frame color","GRAPH_SPIKE_COLOR","Aqua|Pink|White|Lime|Amber|Blue|Violet|Red",""),
+            new Option("Target line color","GRAPH_TARGET_COLOR","Aqua|Pink|White|Lime|Amber|Blue|Violet|Red",""),
+            new Option("Line thickness","GRAPH_THICKNESS","1|2|3|4","Applies to line graphs in both views."),
+            new Option("Fill under line","GRAPH_FILL","0|10|20|30|40|50|60|80|100","Opacity of the shading under the detailed line graph."),
+            new Option("Grid lines","GRAPH_GRID","On|Off",""),
+            new Option("Peak marker","GRAPH_PEAK","On|Off","Label the slowest frame in the detailed graph."),
+            new Option("Estimated output FPS","GRAPH_OUTPUT","On|Off","Shown when ZonX frame generation is active."),
+            new Option("1% and 0.1% lows","GRAPH_LOWS","On|Off","Includes the slowest frame in the last minute."),
+            new Option("GPU load","GRAPH_GPU","On|Off","","87%"),
+            new Option("VRAM","GRAPH_VRAM","On|Off","","10.2 / 16 GB"),
+            new Option("Pipelines & compiling","GRAPH_PIPELINES","On|Off","Show the pipeline count and pending compilation work.","12,548"),
+            new Option("Median / peak","GRAPH_MEDIAN","On|Off","","16.7 / 34.2 ms"),
+            new Option("Hitches","GRAPH_HITCHES","On|Off","Counts frames above the highlight threshold while slow frame highlighting is on.","3 / 180 frames"),
+            new Option("Session time","GRAPH_SESSION","On|Off","","00:24:38"),
+            new Option("Process CPU","GRAPH_CPU","On|Off","","32%"),
+            new Option("Likely limit","GRAPH_LIMITER","On|Off","","GPU"),
+            new Option("Private commit","GRAPH_PRIVATE","On|Off","","17.8 GB"),
+            new Option("System commit","GRAPH_COMMIT","On|Off","","25.6 / 48 GB"),
+            new Option("Commit headroom","GRAPH_HEADROOM","On|Off","","22.4 GB"),
+            new Option("Shared GPU memory","GRAPH_SHARED","On|Off","","0.8 / 16 GB"),
+            new Option("GPU load & copies","GRAPH_TRANSFER","On|Off","","87%  28 MB/frame"),
+            new Option("VRAM incl. target","GRAPH_BUDGET","On|Off","Video memory in use, ZonX target and available budget.","10.2 / 14 / 16 GB"),
+            new Option("Upscaler","GRAPH_UPSCALER","On|Off","","FSR"),
+            new Option("Upscaler mode","GRAPH_MODE","On|Off","","Quality 1.50x"),
+            new Option("Render / output","GRAPH_SIZE","On|Off","","1280x720 > 1920x1080"),
+            new Option("Frame generation","GRAPH_FG","On|Off","Reports the active ZonX method and multiplier. OptiScaler runs separately.","FSR 2x"),
+            new Option("Ray tracing","GRAPH_RT","On|Off","","On"),
+            new Option("Denoiser","GRAPH_DENOISER","On|Off","","FSR RR"),
+            new Option("Anti-Lag 2","GRAPH_ANTILAG","On|Off","","Off")
         },
         new[]{
-            new Option("Adaptive triggers","DS_TRIGGERS","On|Off","Enable adaptive triggers on compatible DualSense controllers."),
+            new Option("Shader math","SHADER","Ask on launch|Normal|Advanced",""),
+            new Option("Crowd density","CROWD_DENSITY","Default|0%|25%|50%|75%|100%|125%|150%","Adjust pedestrian density. Higher values can increase CPU load."),
+            new Option("Traffic density","TRAFFIC_DENSITY","Default|0%|25%|50%|75%|100%|125%|150%","Adjust vehicle density relative to the game's normal traffic."),
+            new Option("Prewarm shaders","NoPrewarm","Prewarm before play|Skip prewarm","Prepare shaders and pipelines before starting for smoother gameplay."),
             new Option("Show cheats in F10","WORLD_MENU","On|Off","Adds the Cheats page to F10 for this launch. Use it to heal, clear a pursuit or spawn a vehicle.")
-        },
-        new[]{
-            new Option("Stream budget","STREAM_BUDGET","Saved setting|Console default|Hardware suggestion",""),
-            new Option("Direct GPU uploads","FEED_DIRECT","On|Off","Use GPU upload memory when available."),
-            new Option("Storage workers","DSTORAGE_WORKERS","8|12|4","Choose the number of storage worker threads."),
-            new Option("Graphics queue copies","COPY_ON_GRAPHICS","On|Off","Route small transfers through the graphics queue."),
-            new Option("CPU sampling","CpuSample","Off|On","Collect diagnostic CPU samples at startup.")
         }
     };
+    Option Get(string key){return All.First(o=>o.Key==key);}
+    IEnumerable<Option> All {get{return options.SelectMany(group=>group).Distinct();}}
     readonly string here;
     readonly string[] passthrough;
-    readonly Color coral=Color.FromArgb(255,137,111),light=Color.FromArgb(249,247,246),
-        muted=Color.FromArgb(189,186,202),dark=Color.FromArgb(19,20,30),gold=Color.FromArgb(255,202,143);
+    readonly Color coral=Color.FromArgb(255,70,175),light=Color.FromArgb(252,248,255),
+        muted=Color.FromArgb(197,189,215),dark=Color.FromArgb(16,14,25),gold=Color.FromArgb(94,244,239);
     int page,row,phase,percent=-1;
     int hover=-1,choice=-1;
     bool open;
-    int PopupY { get {
-        int below=156+row*51+51;
-        int height=Current[row].Values.Length*42;
-        return below+height>579 ? Math.Max(82,below-54-height) : below;
-    }}
-    // Keep saved tokens separate from the text shown in rows and search results.
-    // Read-only launch previews. Never write these values back as overrides.
     readonly Dictionary<string,string> inherited = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase) {
-        {"HDR","Off"},{"EXPOSURE","0 EV"},{"FRAME_GENERATION","Off"},{"REFLEX","On"},
-        {"TEXTURE_DETAIL","Full"},{"CROWD_DENSITY","100%"},{"TRAFFIC_DENSITY","100%"},
-        {"HUD_PLACEMENT","Centered"},{"HUD_SCALE","100%"},{"FIRST_PERSON_VEHICLE_FOV","Match on foot"},
-        {"DEPTH_OF_FIELD","On"},{"DARK_EDGES","On"},{"UPSCALER_SCALE","Performance"}
+        {"SHARPENING","0"},{"MOTION_BLUR","Off"},{"HDR","Off"},{"EXPOSURE","0 EV"},{"REFLEX","Off"},{"GAMMA","15"},{"FRAME_GENERATION","Off"},
+        {"CROWD_DENSITY","100%"},{"TRAFFIC_DENSITY","100%"},{"UPSCALER_SCALE","Performance"}
     };
     void ReadDisplayValues(){
         try{
-            var path=Path.Combine(here,"data","7952987A","settings.ini");
+            foreach(string filename in new[]{"menu_style.ini","settings.ini"}){
+            var path=filename=="settings.ini"?QualitySource:Path.Combine(here,"data","7952987A",filename);
             if(File.Exists(path))foreach(var line in File.ReadLines(path)){
                 var bits=line.Split(';','#')[0].Split('=');
                 if(bits.Length!=2)continue;
                 string key=bits[0].Trim().ToUpperInvariant(),raw=bits[1].Trim();
                 if(key=="UPSCALER_MODE")key="UPSCALER_SCALE";
+                // launch.ps1 sets these even when an older settings.ini says otherwise.
+                if(key=="MOTION_BLUR"||key=="REFLEX"||key=="SHARPENING")continue;
                 var setting=options.SelectMany(group=>group).FirstOrDefault(o=>o.Key==key);
                 if(setting==null||raw.Length==0||raw=="default")continue;
                 var match=setting.Tokens.Skip(1).FirstOrDefault(v=>v.Equals(raw,StringComparison.OrdinalIgnoreCase));
                 if(match!=null)inherited[key]=match;
+            }
             }
             var script=Path.Combine(here,"bin","launch.ps1");
             if(File.Exists(script))foreach(var line in File.ReadLines(script)){
@@ -121,17 +155,29 @@ sealed partial class ZonXForm : Form
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }
     string DisplayValue(Option o,int i){
+        if(o.Group!=null)return o.Values[i];
         if(o.Tokens[i]=="Default"){
             string value;
             if(!inherited.TryGetValue(o.Key,out value))return "Automatic";
+            if(o.Key=="CROWD_DENSITY"||o.Key=="TRAFFIC_DENSITY")return value;
+            if(o.Key=="SHARPENING")return Math.Max(0,Array.IndexOf(o.Tokens,value)-1)*10+"%";
             string preview=o.Key=="RESOLUTION"?value.Replace("x"," × "):value;
             return "Auto  ·  "+preview;
         }
+        if(o.Key=="PROMPTS"&&i==0)return "Match input";
         if(o.Key=="FRAME_RATE")return o.Values[i]+" FPS";
         if(o.Key=="RESOLUTION")return o.Values[i].Replace("x"," × ");
         if(o.Key=="NoPrewarm")return i==0?"Prepare before play":"Skip preparation";
         if(o.Key=="SeriesS")return i==0?"Xbox Series X":"Xbox Series S";
-        if(o.Key=="AMD_GEN"&&i==0)return "Detect automatically";
+        if(o.Key=="SYNC_INTERVAL")return o.Values[i]+(i==1?" refresh":" refreshes");
+        if(o.Key=="HAPTICS_GAIN_DB")return o.Values[i]+" dB";
+        if(o.Key=="SHARPENING")return (i-1)*10+"%";
+        if(o.Key=="EXPOSURE")return o.Values[i]+" EV";
+        if(o.Key=="GRAPH_HISTORY")return o.Values[i]+" frames";
+        if(o.Key=="GRAPH_TARGET")return i==0?"Off":o.Values[i]+" FPS";
+        if(o.Key=="GRAPH_LIMIT")return o.Values[i]+" ms";
+        if(o.Key=="PANEL_SCALE"||o.Key=="PANEL_OPACITY"||o.Key=="GRAPH_FILL")return o.Values[i]+"%";
+        if(o.Key=="GRAPH_THICKNESS")return o.Values[i]+" px";
         return o.Values[i];
     }
     bool searching,changedOnly;
@@ -139,9 +185,12 @@ sealed partial class ZonXForm : Form
     int match;
     List<Option> Matches(){
         var words=query.Split(new[]{' '},StringSplitOptions.RemoveEmptyEntries);
-        return options.SelectMany(group=>group).Where(o=>{
-            if(changedOnly && o.Index==o.Initial)return false;
-            string tags=o.Name+" "+o.Key.Replace('_',' ')+" "+o.Help+" "+DisplayValue(o,o.Index);
+        return All.Concat(quality.SelectMany(a=>a)).Where(o=>{
+            if(changedOnly && o.Index==o.Initial && o.Custom==null)return false;
+            string tags=o.Name+" "+o.Key.Replace('_',' ')+" "+o.Help+" "+DisplayValue(o,o.Index)+" "+o.Group;
+            if(o.Group!=null)tags+=" advanced graphics quality";
+            int perfIndex=Array.IndexOf(options[3],o);
+            if(perfIndex>=0)tags+=" f9 performance "+perfNames[PerfSection(perfIndex)];
             return words.All(word=>tags.IndexOf(word,StringComparison.OrdinalIgnoreCase)>=0);
         }).OrderByDescending(o=>o.Name.StartsWith(query,StringComparison.OrdinalIgnoreCase)).ToList();
     }
@@ -153,16 +202,18 @@ sealed partial class ZonXForm : Form
     void PickMatch(int index){
         var found=Matches();
         if(index<0||index>=found.Count)return;
-        SelectPage(Array.FindIndex(options,a=>a.Contains(found[index])));
+        var target=found[index];
+        SelectPage(target.Group!=null?QualityPage:Array.FindIndex(options,a=>a.Contains(target)),false);
+        if(page==QualityPage)qualityGroup=Array.IndexOf(qualityNames,target.Group);
         row=Array.IndexOf(Current,found[index]);
-        searching=false;Hover(-1);Invalidate();
+        if(page==3)perfTab=PerfSection(row);
+        focus=true;searching=false;Hover(-1);Invalidate();
     }
-    void SelectPage(int n){page=n;row=0;open=false;Hover(-1);Invalidate();}
     void DrawSearch(Graphics g){
         var found=Matches();
-        Box(g,Color.FromArgb(174,9,10,17),0,80,940,584);
+        Box(g,Color.FromArgb(174,9,10,17),0,0,940,H);
         Box(g,Color.FromArgb(37,36,49),198,88,606,477,14);
-        LabelAt(g,changedOnly?"Custom settings":"Find a setting",221,98,315,38,19,light,true);
+        LabelAt(g,query.Length>0?query+"│":changedOnly?"Custom settings":"Find a setting",221,98,315,38,19,light,true);
         LabelAt(g,found.Count+(found.Count==1?" result":" results"),577,98,147,38,14,muted,false,true);
 
         LabelAt(g,"Enter to go to a setting    ·    ↑ ↓ or scroll to browse",222,510,551,42,14,muted);
@@ -172,60 +223,11 @@ sealed partial class ZonXForm : Form
             int y=146+(i-start)*59;
             var o=found[i];
             int p=Array.FindIndex(options,a=>a.Contains(o));
-            if(match==i||hover==200+i)Box(g,Color.FromArgb(74,49,54),211,y,580,55,7);
+            if(match==i||hover==200+i)Box(g,Color.FromArgb(77,27,64),211,y,580,55,7);
             LabelAt(g,o.Name,223,y+2,326,29,16,match==i?gold:light,true);
-            LabelAt(g,pages[p],223,y+28,325,23,13,muted);
-            LabelAt(g,DisplayValue(o,o.Index),554,y,218,54,14,light,false,true);
+            LabelAt(g,p<0?"Advanced Graphics / "+o.Group:pages[p],223,y+28,325,23,13,muted);
+            LabelAt(g,o.Custom??DisplayValue(o,o.Index),554,y,218,54,14,light,false,true);
         }
-    }
-    int Target(int x,int y){
-        if(child==null&&!editing&&x>=390&&x<799&&y>=18&&y<63)return 34;
-        if(searching&&y>=80){
-            var found=Matches();
-            int i=MatchStart(found.Count)+(y-146)/59;
-            return x>=211&&x<=791&&y>=146&&y<500&&i<found.Count?200+i:36;
-        }
-        if(!open&&!editing&&saveError.Length==0&&startupError.Length==0&&x>=746&&x<905&&y>=537&&y<578&&Current[row].Index!=Current[row].Initial)return 35;
-        if(y<80&&!recording)return y>=18&&y<62&&x>=830&&x<926?(x<878?40:child==null?41:-1):-1;
-        if(editing)return EditorTarget(x,y);
-        if(!open&&x>=12&&x<196&&y>=490&&y<537)return 32;
-        if(!open&&x>=12&&x<196&&y>=539&&y<588)return 37;
-        if(!open&&page==0&&x>=460&&x<698&&y>=98&&y<=142)return 33;
-        if(!open&&(page==0||page==InputPage)&&x>=708&&x<=907&&y>=98&&y<=142)return 32;
-        if(open)return x>=552&&x<=907&&y>=PopupY&&y<PopupY+Current[row].Values.Length*42?100+(y-PopupY)/42:-1;
-        if(x>=735&&x<=907&&y>=605&&y<=651)return 30;
-        if(x>=12&&x<195&&y>=603&&y<652)return 31;
-        if(x>=12&&x<196&&y>=106&&y<484)return 20+(y-106)/54;
-        if(x>=237&&x<=907&&y>=156&&y<156+Current.Length*51)return (y-156)/51;
-        return -1;
-    }
-    void Hover(int target){
-        if(hover==target)return;
-        hover=target;
-        if(open&&target>=100&&target<200)choice=target-100;
-        Cursor=target<0?Cursors.Default:Cursors.Hand;
-        Invalidate();
-    }
-    protected override void OnMouseMove(MouseEventArgs e){
-        if(child==null||e.Y<80)Hover(Target(e.X*940/ClientSize.Width,e.Y*664/ClientSize.Height));
-    }
-    protected override void OnMouseWheel(MouseEventArgs e){
-        if(editing||child!=null||e.Delta==0){base.OnMouseWheel(e);return;}
-        int step=e.Delta>0?-1:1;
-        if(searching){match=Math.Max(0,Math.Min(Matches().Count-1,match+step));}
-        else if(open){choice=Math.Max(0,Math.Min(Current[row].Values.Length-1,choice+step));}
-        else {row=Math.Max(0,Math.Min(Current.Length-1,row+step));}
-        Hover(-1);Invalidate();
-    }
-    protected override void OnMouseLeave(EventArgs e){Hover(-1);}
-    protected override void OnDeactivate(EventArgs e){searching=false;open=false;recording=false;Invalidate();base.OnDeactivate(e);}
-    void SelectOption(int index){
-        var o=Current[row];
-        o.Index=index;
-        o.Saved=index;
-        open=false;
-        SavePreferences();
-        UpdatePreviews();Hover(row);Invalidate();
     }
     string status="",detail="";
     Process child;
@@ -262,9 +264,8 @@ sealed partial class ZonXForm : Form
 
     bool started;
     public int Result;
-    Option[] Current {get{return options[page];}}
-    Option[] Quick {get{return options[0];}}
-    bool Skip {get{return Quick[4].Index==1;}}
+    Option[] Current {get{return page==QualityPage?quality[qualityGroup]:options[page];}}
+    bool Skip {get{return Get("NoPrewarm").Index==1;}}
     // Query only the active display. Old, disconnected adapters can still have registry keys.
     [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
     struct Display {
@@ -277,36 +278,25 @@ sealed partial class ZonXForm : Form
     }
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]
     static extern bool EnumDisplayDevices(string name,int index,ref Display display,int flags);
-    static long DisplayMemory(){
-        try{
-            var d=new Display(); d.Size=Marshal.SizeOf(d);
-            for(int i=0;EnumDisplayDevices(null,i,ref d,0);i++){
-                if((d.Flags&4)==0)continue;
-                const string prefix=@"\Registry\Machine\";
-                if(!d.Key.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))return 0;
-                object bytes=Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\"+d.Key.Substring(prefix.Length),"HardwareInformation.qwMemorySize",null);
-                return bytes is long?(long)bytes>>20:0;
-            }
-        }catch(System.Security.SecurityException){}catch(UnauthorizedAccessException){}catch(IOException){}
-        return 0;
+    string gpuName="Graphics adapter";
+    void IdentifyDisplay(){
+        var d=new Display(); d.Size=Marshal.SizeOf(d);
+        for(int i=0;EnumDisplayDevices(null,i,ref d,0);i++){
+            if((d.Flags&4)!=0){gpuName=d.Description;break;}
+        }
     }
-    readonly long memory=DisplayMemory();
-    internal static long Suggested(long mb,long console){
-        if(mb<=0)return 0;
-        if(mb>=10240)return console;
-        return Math.Min(console,Math.Max(mb/3,Math.Min(1536,mb/2)));
-    }
+    readonly List<string> retained=new List<string>();
     string PreferencesPath {get{return Path.Combine(here,"launcher.ini");}}
     string saveError="";
     void LoadPreferences(){
-        var byKey=options.SelectMany(group=>group).ToDictionary(o=>o.Key,StringComparer.OrdinalIgnoreCase);
+        var byKey=All.Where(o=>o.Key!="SHADER").ToDictionary(o=>o.Key,StringComparer.OrdinalIgnoreCase);
         foreach(var o in byKey.Values)o.Initial=o.Saved=o.Index;
         if(!File.Exists(PreferencesPath))return;
         try{
             foreach(string line in File.ReadAllLines(PreferencesPath)){
                 var pair=line.Split('=');
                 Option o;
-                if(pair.Length!=2||!byKey.TryGetValue(pair[0].Trim(),out o))continue;
+                if(pair.Length!=2||!byKey.TryGetValue(pair[0].Trim(),out o)){retained.Add(line);continue;}
                 int index=Array.FindIndex(o.Tokens,t=>t.Equals(pair[1].Trim(),StringComparison.OrdinalIgnoreCase));
                 if(index>=0)o.Index=o.Saved=index;
             }
@@ -315,10 +305,10 @@ sealed partial class ZonXForm : Form
     void SavePreferences(){
         string path=PreferencesPath,temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         try{
-            var lines=options.SelectMany(group=>group).Where(o=>o.Saved!=o.Initial)
-                .Select(o=>o.Key+"="+o.Tokens[o.Saved]);
+            var lines=All.Where(o=>o.Key!="SHADER" && o.Saved!=o.Initial)
+                .Select(o=>o.Key+"="+o.Tokens[o.Saved]).Concat(retained);
             File.WriteAllLines(temp,lines,new UTF8Encoding(false));
-            if(File.Exists(path))File.Replace(temp,path,null);
+            if(File.Exists(path))File.Replace(temp,path,path+".bak");
             else File.Move(temp,path);
             saveError="";
         }catch(Exception ex){
@@ -327,76 +317,73 @@ sealed partial class ZonXForm : Form
         }
     }
     static readonly string[] scales={"","1","0.77","0.75","0.6666666666666666","0.58","0.5","0.3333333333333333"};
-    static int RenderSide(int pixels,double scale){
-        return (int)Math.Round(pixels*scale/16,MidpointRounding.AwayFromZero)*16;
-    }
-    void UpdatePreviews(){
-        var output=options[DisplayPage][0];
-        var render=options[DisplayPage][2];
-        string resolution=output.Value;
-        if(output.Index==0)inherited.TryGetValue("RESOLUTION",out resolution);
-        var size=(resolution??"").Split('x');
-        for(int i=1;i<scales.Length;i++){
-            double scale=double.Parse(scales[i],System.Globalization.CultureInfo.InvariantCulture);
-            string estimateText=scale==1.0||size.Length!=2 ? Math.Round(scale*100)+"%" :
-                "~"+RenderSide(int.Parse(size[0]),scale)+" × "+RenderSide(int.Parse(size[1]),scale);
-            render.Values[i]=render.Tokens[i]+"  ·  "+estimateText;
+    string ShaderPath {get{return Path.Combine(here,"options.ini");}}
+    static readonly Regex ShaderLine=new Regex(@"(?im)^([ \t]*shader_math[ \t]*=[ \t]*)(normal|advanced|ask)\b");
+    bool SaveShader(int index){
+        string temp=ShaderPath+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{
+            string value=new[]{"ask","normal","advanced"}[index];
+            string ini=File.ReadAllText(ShaderPath);
+            if(ShaderLine.Matches(ini).Count>1)throw new IOException("Multiple shader_math entries in options.ini.");
+            string updated=ShaderLine.IsMatch(ini)?ShaderLine.Replace(ini,m=>m.Groups[1].Value+value):
+                ini+Environment.NewLine+"shader_math = "+value+Environment.NewLine;
+            File.WriteAllText(temp,updated,new UTF8Encoding(false));
+            File.Replace(temp,ShaderPath,null);saveError="";return true;
+        }catch(Exception ex){
+            saveError="Shader mode unchanged. "+ex.Message;
+            try{File.Delete(temp);}catch(IOException){}catch(UnauthorizedAccessException){}
+            return false;
         }
-        var budget=options[AdvancedPage][0];
-        long console=Quick[2].Index==0?6236:3977;
-        long estimate=Suggested(memory,console);
-        budget.Values[1]="Console  ·  "+console+" MB";
-        budget.Values[2]=estimate==0?"Hardware auto":"Auto  ·  ~"+estimate+" MB";
-        budget.Help=(memory>0?"Primary GPU "+(memory/1024.0).ToString("0.#")+" GiB. ":"")+
-            "Console uses "+console+" MB. Auto uses the active GPU and live VRAM budget at startup. Estimates may change.";
     }
     public ZonXForm(string folder,string[] args)
     {
         here=folder;
+        LoadQuality();
         InitializeBindings();
         Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Text=Launcher.Title; StartPosition=FormStartPosition.CenterScreen;
-        AutoScaleMode=AutoScaleMode.None; ClientSize=new Size(940,664);
+        AutoScaleMode=AutoScaleMode.None; 
         FormBorderStyle=FormBorderStyle.None; MaximizeBox=false;
         BackColor=dark; DoubleBuffered=true; KeyPreview=true;
-        int savedBudget;
-        var ini=Path.Combine(here,"options.ini");
-        Quick[3].Index=2;
-        if(File.Exists(ini)) foreach(string line in File.ReadLines(ini)){
-            var kv=line.Split(';','#')[0].Split('=');
-            if(kv.Length!=2)continue;
-            string key=kv[0].Trim().ToLowerInvariant(), val=kv[1].Trim().ToLowerInvariant();
-            if(key=="upscaler_scale"&&Regex.IsMatch(val,@"^(0?\.\d+|1(\.0+)?)$")){
-                double scale;
-                if(double.TryParse(val,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out scale))
-                    inherited["UPSCALER_SCALE"]=Math.Round(scale*100)+"%";
-            }
-            if(key=="stream_budget" && int.TryParse(val,out savedBudget))options[AdvancedPage][0].Values[0]="Saved  ·  "+savedBudget+" MB";
-            if(key=="frame_rate")Quick[3].Index=Math.Max(0,Array.IndexOf(Quick[3].Values,val));
-            if(key=="amd_generation")Quick[1].Index=Math.Max(0,Array.IndexOf(new[]{"auto","rdna2","rdna3","rdna4"},val));
+        IdentifyDisplay();
+        FitPage();
+        options[1][1]=Get("RESOLUTION"); options[2][0]=Get("CONTROLS"); options[4][3]=Get("NoPrewarm");
+        Get("FRAME_RATE").Index=2;
+        foreach(var pair in new Dictionary<string,string>{
+            {"ANTILAG2","Off"},{"REFLEX","Off"},{"MOTION_BLUR","Off"},{"SHARPENING","0"},
+            {"GRAPH_HISTORY","180"},{"GRAPH_TARGET","60"},{"GRAPH_LIMIT","20"},
+            {"PANEL_SCALE","100"},{"PANEL_OPACITY","100"},{"GRAPH_SPIKE_COLOR","Pink"},
+            {"GRAPH_TARGET_COLOR","White"},{"GRAPH_THICKNESS","2"},{"GRAPH_FILL","20"}
+        })Get(pair.Key).Index=Array.IndexOf(Get(pair.Key).Tokens,pair.Value);
+        foreach(var metric in options[3].Where(o=>o.Sample!=null && o.Key!="GRAPH_GPU" && o.Key!="GRAPH_VRAM"))metric.Index=1;
+        if(File.Exists(ShaderPath)){
+            string ini=File.ReadAllText(ShaderPath);
+            var shader=ShaderLine.Match(ini);
+            if(shader.Success)Get("SHADER").Index=Array.IndexOf(new[]{"ask","normal","advanced"},shader.Groups[2].Value.ToLowerInvariant());
+            var rate=Regex.Match(ini,@"(?im)^\s*frame_rate\s*=\s*(\d+)");
+            if(rate.Success)Get("FRAME_RATE").Index=Math.Max(0,Array.IndexOf(Get("FRAME_RATE").Tokens,rate.Groups[1].Value));
         }
         ReadDisplayValues();
         LoadPreferences();
+        compact=Get("PERF_OVERLAY").Index==2;
         // Shortcut flags affect this window only unless the player changes the row.
         var keep=new List<string>();
         foreach(string arg in args){
             switch(arg.ToLowerInvariant()){
-                case "-seriesx":Quick[2].Index=0;break;
-                case "-seriess":Quick[2].Index=1;break;
-                case "-noprewarm":Quick[4].Index=1;break;
-                case "-intro":Quick[5].Index=1;break;
-                case "-cpusample":options[AdvancedPage][4].Index=1;break;
+                case "-seriesx":Get("SeriesS").Index=0;break;
+                case "-seriess":Get("SeriesS").Index=1;break;
+                case "-noprewarm":Get("NoPrewarm").Index=1;break;
+                case "-intro":Get("Intro").Index=1;break;
                 default:keep.Add(arg);break;
             }
         }
-        UpdatePreviews();
         passthrough=keep.ToArray();
         timer.Tick+=(s,e)=>TickLaunch();
         animation.Tick+=(s,e)=>{
             if(WindowState==FormWindowState.Minimized)return;
             if(percent<0||watch.Elapsed.TotalMilliseconds-barChangedAt<=350)
-                Invalidate(new Rectangle(68*ClientSize.Width/940,353*ClientSize.Height/664,
-                    805*ClientSize.Width/940+2,17*ClientSize.Height/664+2));
+                Invalidate(new Rectangle(68*ClientSize.Width/940,353*ClientSize.Height/H,
+                    805*ClientSize.Width/940+2,17*ClientSize.Height/H+2));
         };
         FormClosing+=(s,e)=>{if(child!=null&&!started&&!child.HasExited)e.Cancel=true;};
     }
@@ -423,229 +410,14 @@ sealed partial class ZonXForm : Form
             }
         }
     }
-    protected override void OnPaint(PaintEventArgs e){
-        Graphics g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
-        g.ScaleTransform(ClientSize.Width/940f,ClientSize.Height/664f);
-        using(var shade=new LinearGradientBrush(new Rectangle(0,0,940,80),dark,Color.FromArgb(70,43,51),0f))
-            g.FillRectangle(shade,0,0,940,80);
-        LabelAt(g,"ZON",25,0,75,80,29,light,true);
-        LabelAt(g,"X",89,0,32,80,29,coral,true);
-        LabelAt(g,Launcher.Version,121,2,43,80,15,muted,true);
-        LabelAt(g,editing?"C O N T R O L L E R    M A P":"L A U N C H E R",174,0,210,80,12,muted,true);
-        if(hover==40||hover==41)Box(g,hover==41?Color.FromArgb(167,57,54):Color.FromArgb(94,71,81),830+(hover-40)*48,18,48,44,7);
-        using(var pen=new Pen(light,1.6f)){
-            g.DrawLine(pen,847,40,861,40);
-            if(child==null){g.DrawLine(pen,896,34,908,46);g.DrawLine(pen,896,46,908,34);}
-        }
-        if(editing){DrawEditor(g);return;}
-        if(child==null){
-            Box(g,searching?coral:Color.FromArgb(80,67,81),390,18,409,44,9);
-            Box(g,Color.FromArgb(29,28,40),391,19,407,42,8);
-            using(var pen=new Pen(searching?coral:muted,1.8f)){
-                g.DrawEllipse(pen,406,31,13,13);g.DrawLine(pen,417,42,424,49);
-            }
-            LabelAt(g,searching?query+"|":"Find a setting",435,18,274,44,16,searching?light:muted);
-            LabelAt(g,searching?"Esc":"Ctrl + F",711,18,72,44,13,muted,true,true);
-        }
-        if(child!=null){
-            LabelAt(g,status,68,207,800,70,34,light,true);
-            LabelAt(g,detail,70,282,810,46,18,muted);
-            DrawBar(g);
-            LabelAt(g,watch.Elapsed.ToString(@"mm\:ss"),70,377,200,40,16,muted);
-            LabelAt(g,percent<0?"Working…":percent+"%",620,377,250,40,16,coral,true,true);
-            return;
-        }
-        Box(g,Color.FromArgb(15,16,24),0,80,208,512);
-        for(int i=0;i<pages.Length;i++){
-            int y=106+i*54;
-            if(hover==20+i)Box(g,Color.FromArgb(43,42,55),12,y,184,47,7);
-            if(i==page){Box(g,Color.FromArgb(53,34,40),12,y,184,47,7);Box(g,coral,12,y+5,3,37);}
-            LabelAt(g,pages[i],30,y,160,47,16,i==page?coral:muted,true);
-        }
-        if(hover==32)Box(g,Color.FromArgb(43,42,55),12,490,184,47,7);
-        LabelAt(g,"Key bindings",30,490,160,47,16,hover==32?coral:muted,true);
-        if(page==0){
-            var output=options[DisplayPage][0];
-            string caption=output.Index==0?"Display & upscaling":"Resolution  ·  "+output.Value;
-            EditorButton(g,33,caption+"   ›",460,98,238,44,true);
-        }
-        if(page==0||page==InputPage)EditorButton(g,32,"Edit key bindings   ›",708,98,199,44);
-        LabelAt(g,pages[page],237,92,500,58,29,light,true);
-        for(int i=0;i<Current.Length;i++){
-            var o=Current[i];int y=156+i*51;bool sel=i==row;
-            if(hover==i&&!sel)Box(g,Color.FromArgb(47,45,58),237,y,670,49,7);
-            Color ink=sel?gold:light;
-            if(sel){
-                Box(g,Color.FromArgb(61,42,50),237,y,670,49,7);
-                Box(g,coral,237,y+5,4,39,2);
-            } else if(hover!=i)Box(g,Color.FromArgb(29,30,43),237,y,670,49,7);
-            LabelAt(g,o.Name,253,y,302,49,16,sel?light:muted,true);
-            bool changed=o.Index!=o.Initial;
-            var field=sel?Color.FromArgb(86,55,58):Color.FromArgb(44,44,60);
-            if(o.IsSwitch){
-                bool on=o.Index==0;
-                if(changed)Box(g,coral,562,y+21,7,7,3);
-                LabelAt(g,o.Value,629,y,197,49,15,ink,true,true);
-                Box(g,on?coral:Color.FromArgb(90,89,109),840,y+12,49,25,12);
-                using(var brush=new SolidBrush(Color.White))g.FillEllipse(brush,on?867:843,y+15,19,19);
-                continue;
-            }
-            Box(g,field,551,y+5,350,39,6);
-            if(changed)Box(g,coral,562,y+21,7,7,3);
-            LabelAt(g,DisplayValue(o,o.Index),577,y,280,49,15,ink,true,true);
-            using(var pen=new Pen(sel?coral:muted,1.8f)){
-                int dy=open&&sel?-5:5;
-                g.DrawLines(pen,new[]{new Point(873,y+24-dy/2),new Point(879,y+24+dy/2),new Point(885,y+24-dy/2)});
-            }
-        }
-        var highlighted=Current[hover>=0&&hover<Current.Length?hover:row];
-        Box(g,Color.FromArgb(40,40,53),237,471,670,1);
-        string detailText=highlighted.Help;
-        if(highlighted.Tokens[0]=="Default"&&highlighted.Index==0)detailText+="  Auto follows your existing settings.";
-        LabelAt(g,detailText,243,477,662,54,15,light,false,false,true);
-        if(saveError.Length>0)LabelAt(g,saveError,243,531,672,55,15,gold,true,false,true);
-        else if(startupError.Length>0)LabelAt(g,startupError,243,531,672,55,15,gold,true,false,true);
-        else {
-            if(page==AdvancedPage)LabelAt(g,"Only change advanced settings if you understand what they do.",243,531,494,55,14,gold,true,false,true);
-            else if(Skip)LabelAt(g,"Skipping shader preparation can cause stuttering.",243,531,494,55,14,gold,true,false,true);
-            else LabelAt(g,"Enter to choose   ·   Tab to change section   ·   Ctrl + Enter to play",243,531,501,55,14,muted);
-            if(Current[row].Index!=Current[row].Initial)
-                EditorButton(g,35,"Reset this setting",746,537,159,41);
-        }
-        Box(g,Color.FromArgb(52,49,63),0,592,940,1);
-        if(hover==31)Box(g,Color.FromArgb(49,48,61),12,605,168,46,8);
-        LabelAt(g,"Reset launcher",22,603,172,48,15,muted,true);
-        int overrides=options.SelectMany(a=>a).Count(o=>o.Initial!=o.Index);
-        Box(g,hover==37?Color.FromArgb(65,46,54):Color.FromArgb(39,38,51),12,539,184,49,7);
-        Box(g,coral,23,551,7,7,3);
-        LabelAt(g,"›",173,539,22,44,21,coral,true);
-        LabelAt(g,overrides==1?"1 custom setting":overrides+" custom settings",37,538,136,32,14,light);
-        if(saveError.Length==0)LabelAt(g,"Saved automatically",23,563,150,20,12,muted);
-        LabelAt(g,Quick[0].Value+"    /    "+Quick[1].Value+"    /    "+(Skip?"Skip prewarm":"Prewarm on"),205,603,505,48,14,Skip?gold:muted,false,true);
-        Box(g,hover==30?gold:coral,735,605,172,46,8);
-        LabelAt(g,"Launch game   ↗",756,605,150,46,17,dark,true);
-        if(open){
-            var o=Current[row];int y=PopupY;
-            Box(g,Color.FromArgb(120,9,9,15),0,80,940,584);
-            Box(g,Color.FromArgb(92,88,103),551,y-1,357,42*o.Values.Length+2,9);
-            Box(g,Color.FromArgb(32,32,45),552,y,355,42*o.Values.Length,8);
-            for(int i=0;i<o.Values.Length;i++){
-                if(i==choice)Box(g,Color.FromArgb(76,48,53),556,y+2,347,38,5);
-                LabelAt(g,DisplayValue(o,i),573,y,285,42,16,i==choice?coral:light,i==o.Index);
-                if(i==o.Index)LabelAt(g,"✓",866,y,30,42,18,coral,true);
-                y+=42;
-            }
-        }
-        if(searching)DrawSearch(g);
-    }
-    void Change(int step){
-        var o=Current[row];SelectOption((o.Index+o.Values.Length+step)%o.Values.Length);
-    }
-    protected override bool ProcessCmdKey(ref Message m,Keys key){
-        if(child!=null)return true;
-        if(editing){
-            if(key==(Keys.Alt|Keys.F4))return base.ProcessCmdKey(ref m,key);
-            if(recording)CaptureTrigger((int)(key&Keys.KeyCode));
-            else if(key==Keys.Escape&&!dirty){editing=false;Invalidate();}
-            return true;
-        }
-        if(key==(Keys.Control|Keys.F)){FindSetting();return true;}
-        if(key==(Keys.Control|Keys.M)){FindSetting(true);return true;}
-        if(searching){
-            int n=Matches().Count;
-            if(key==Keys.Escape||key==Keys.Tab){searching=false;Hover(-1);}
-            else if(key==Keys.Enter)PickMatch(match);
-            else if((key==Keys.Down||key==Keys.Up)&&n>0)match=(match+n+(key==Keys.Down?1:-1))%n;
-            else if(key==Keys.Back){if(query.Length>0)query=query.Substring(0,query.Length-1);match=0;}
-            else if(key==(Keys.Alt|Keys.F4))return base.ProcessCmdKey(ref m,key);
-            else if((key&Keys.Modifiers)==0||(key&Keys.Modifiers)==Keys.Shift){
-                int code=(int)(key&Keys.KeyCode);
-                if(query.Length<32&&((code>=65&&code<=90)||(code>=48&&code<=57)||code==32)){
-                    query+=char.ToLowerInvariant((char)code);match=0;
-                }
-            }
-            Invalidate();return true;
-        }
-        if(open){
-            int count=Current[row].Values.Length;
-            if(key==Keys.Down||key==Keys.Up)choice=(choice+count+(key==Keys.Down?1:-1))%count;
-            if(key==Keys.Enter||key==Keys.Space)SelectOption(choice);
-            if(key==Keys.Escape||key==Keys.Tab)open=false;
-            Invalidate();return true;
-        }
-        Hover(-1);
-        switch(key){
-            case Keys.Tab:case Keys.Shift|Keys.Tab:page=(page+(key==Keys.Tab?1:pages.Length-1))%pages.Length;row=0;break;
-            case Keys.Down:row=(row+1)%Current.Length;break;
-            case Keys.Up:row=(row+Current.Length-1)%Current.Length;break;
-            case Keys.Left:Change(-1);break;
-            case Keys.Right:Change(1);break;
-            case Keys.Space:case Keys.Enter:
-                if(Current[row].IsSwitch)Change(1);
-                else {choice=Current[row].Index;open=true;}
-                break;
-            case Keys.Back:SelectOption(Current[row].Initial);break;
-            case Keys.Control|Keys.Enter:BeginLaunch();break;
-            case Keys.Escape:Close();break;
-            default:return base.ProcessCmdKey(ref m,key);
-        }
-        Invalidate();return true;
-    }
-    protected override void OnKeyDown(KeyEventArgs e){
-        if(editing&&recording){CaptureTrigger(e.KeyValue);e.SuppressKeyPress=true;return;}
-        base.OnKeyDown(e);
-    }
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    static extern bool ReleaseCapture();
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    static extern IntPtr SendMessage(IntPtr hwnd,int message,IntPtr wp,IntPtr lp);
-    protected override void OnMouseDown(MouseEventArgs e){
-        if(!recording&&e.Button==MouseButtons.Left&&e.Y*664/ClientSize.Height<80){
-            int hit=Target(e.X*940/ClientSize.Width,e.Y*664/ClientSize.Height);
-            if(hit==34){if(!searching)FindSetting();else if(e.X*940/ClientSize.Width>=711){searching=false;Invalidate();}return;}
-            if(hit==40)WindowState=FormWindowState.Minimized;
-            else if(hit==41)Close();
-            else {ReleaseCapture();SendMessage(Handle,0xA1,(IntPtr)2,IntPtr.Zero);}
-            return;
-        }
-        if(child!=null)return;
-        if(editing){EditorClick(e,e.X*940/ClientSize.Width,e.Y*664/ClientSize.Height);return;}
-        if(e.Button!=MouseButtons.Left)return;
-        int x=e.X*940/ClientSize.Width,y=e.Y*664/ClientSize.Height;
-        int target=Target(x,y);
-        if(searching){
-            if(target>=200)PickMatch(target-200);
-            else {searching=false;Hover(-1);Invalidate();}
-            return;
-        }
-        if(target==37){FindSetting(true);return;}
-        if(target==35){SelectOption(Current[row].Initial);return;}
-        if(open){
-            if(target>=100)SelectOption(target-100);
-            else {open=false;Hover(-1);Invalidate();}
-            return;
-        }
-        if(target==33){page=DisplayPage;row=0;Hover(-1);Invalidate();return;}
-        if(target==32){OpenBindings();return;}
-        if(target==30){Hover(-1);BeginLaunch();return;}
-        if(target==31){foreach(var o in options.SelectMany(set=>set))o.Index=o.Saved=o.Initial;SavePreferences();UpdatePreviews();}
-        if(target>=20&&target<20+pages.Length){SelectPage(target-20);return;}
-        if(target>=0&&target<Current.Length){
-            row=target;
-            if(Current[row].IsSwitch)Change(1);
-            else {choice=Current[row].Index;open=true;}
-        }
-        Invalidate();
-    }
     // Each stage has its own event. The child never needs to open a file that the UI is reading.
     readonly System.Threading.EventWaitHandle[] signals=new System.Threading.EventWaitHandle[3];
     string startupError="";
     internal ProcessStartInfo Command(){
         var switches=new List<string>(passthrough);
-        if(Quick[2].Index==1)switches.Add("-SeriesS");
+        if(Get("SeriesS").Index==1)switches.Add("-SeriesS");
         if(Skip)switches.Add("-NoPrewarm");
-        if(Quick[5].Index==1)switches.Add("-Intro");
-        if(options[AdvancedPage][4].Index==1)switches.Add("-CpuSample");
+        if(Get("Intro").Index==1)switches.Add("-Intro");
         var psi=new ProcessStartInfo {
             FileName="powershell.exe",WorkingDirectory=here,UseShellExecute=false,CreateNoWindow=true,
             Arguments="-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "+
@@ -660,18 +432,23 @@ sealed partial class ZonXForm : Form
         }
         foreach(string key in env.Keys.Cast<string>().Where(k=>k.StartsWith("ZONX_UI_",StringComparison.OrdinalIgnoreCase)).ToArray())env.Remove(key);
         env["ZONX_UI_TOKEN"]=token;
-        int mode=Quick[0].Index;
+        int mode=Get("CONTROLS").Index;
         env["ZONX_UI_CONTROLS"]=new[]{"auto","mnk","pad","pad","pad"}[mode];
         env["ZONX_UI_PROMPTS"]=new[]{"auto","keys","xbox","playstation","auto"}[mode];
-        env["ZONX_UI_AMD_GEN"]=new[]{"auto","rdna2","rdna3","rdna4"}[Quick[1].Index];
-        env["ZONX_UI_FRAME_RATE"]=Quick[3].Value;
-        foreach(var o in options.Skip(1).SelectMany(a=>a)){
-            if(o.Index==o.Initial||o.Key=="CpuSample")continue;
+        env["ZONX_UI_AMD_GEN"]="auto";
+        env["ZONX_UI_STREAM_BUDGET"]="title";
+        foreach(var o in All){
             string v=o.Tokens[o.Index].ToLowerInvariant();
-            if(o.Tokens[0]!="Default")v=o.Value=="On"?"1":o.Value=="Off"?"0":o.Value;
-            if(o.Key=="UPSCALER_SCALE")v=scales[o.Index];
-            if(o.Key=="STREAM_BUDGET")v=o.Index==1?"title":"auto";
-            if(o.Key=="PERF_OVERLAY")v=new[]{"","0","mini","medium"}[o.Index];
+            if(v=="default")continue;
+            switch(o.Key){
+                case "CONTROLS":case "SHADER":case "SeriesS":case "Intro":case "NoPrewarm":continue;
+                case "PROMPTS":if(o.Index==0)continue;if(o.Index==1){env.Remove("ZONX_UI_PROMPTS");continue;}break;
+                case "UPSCALER_SCALE":v=scales[o.Index];break;
+                case "PANEL_CORNER":v=v.Replace(' ','-');break;
+                case "PERF_OVERLAY":if(o.Index==0)continue;v=new[]{"","0","mini","medium"}[o.Index];break;
+                case "DS_TRIGGERS":case "MOUSE_INVERT_Y":case "DS_HAPTICS":v=v=="on"?"1":"0";break;
+                default:if(o.IsSwitch)v=o.Index==0?"1":"0";break;
+            }
             env["ZONX_UI_"+o.Key]=v;
         }
         return psi;
@@ -683,7 +460,7 @@ sealed partial class ZonXForm : Form
         if(Process.GetProcessesByName("ZonX").Length>0){MessageBox.Show(this,"ZonX is already running.");return;}
         try{
             startupError="";percent=-1;Result=0;phase=0;rebuilding=false;barStart=barTarget=barChangedAt=0;
-            status="Preparing your session";detail=Quick[0].Value+"    /    "+Quick[1].Value;
+            status="Preparing your session";detail=Get("CONTROLS").Value+"    /    "+Get("SeriesS").Value;
             child=Process.Start(Command());watch.Restart();timer.Start();animation.Start();Invalidate();
         }catch(Exception ex){MessageBox.Show(this,ex.Message,Text);}
     }
@@ -747,7 +524,7 @@ sealed partial class ZonXForm : Form
     }
     protected override void Dispose(bool disposing){
         if(disposing){
-            timer.Dispose();animation.Dispose();
+            timer.Dispose();animation.Dispose();foreach(var banner in banners)banner.Dispose();
             if(Icon!=null){var mark=Icon;Icon=null;mark.Dispose();}
             if(child!=null)child.Dispose();
             foreach(var signal in signals)if(signal!=null)signal.Dispose();

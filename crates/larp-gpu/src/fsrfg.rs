@@ -676,13 +676,22 @@ impl Context {
             None
         };
         let make = || -> Result<(u32, ffx::Context), String> {
+            // The AMD proxy requires its own compatible pair. Keep that selection below.
+            if !with_proxy && library == ffx::Library::Amd {
+                let offered = ffx::versions(library, ffx::CREATE_FRAMEGENERATION);
+                return ffx::create_context_with_fallback("FSR frame generation", "LARP_FSR_FG_VERSION",
+                    library, pinned.as_ref(), &offered, |id| {
+                        let (result, handle) = create(id)?;
+                        if result == OK && !handle.is_null() {
+                            Ok((result, handle))
+                        } else {
+                            Err(format!("FidelityFX result {result}"))
+                        }
+                    });
+            }
             let (mut result, mut handle) = create(pinned.as_ref().map(|(id, _)| *id))?;
             if result != OK || handle.is_null() {
-                if !with_proxy && pinned.is_some() {
-                    // The pin refused: the runtime's own pick, as without the switch.
-                    tracing::warn!(result, "FSR frame generation: the pinned version was refused; made with the newest instead");
-                    (result, handle) = create(None)?;
-                } else if let (Some((asked_id, asked)), Some((id, name))) = (&pinned, &proxy_fallback) {
+                if let (Some((asked_id, asked)), Some((id, name))) = (&pinned, &proxy_fallback) {
                     if asked_id != id {
                         tracing::warn!(result, asked = %asked, fallback = %name,
                             "FSR frame generation: the AMD swap chain refused the pinned effect; made with 3.1 instead");
@@ -779,6 +788,7 @@ impl Context {
         if let Some(proxy) = proxy {
             proxy.configured = Some((self.clone(), frame));
         }
+        let ([near, far], _) = ffx::sanitize_camera_planes(f.planes, ffx::FarPlane::Finite);
         let prepare = Prepare {
             header: Header::new(match self.library {
                 ffx::Library::Amd => ffx::DISPATCH_FRAMEGENERATION_PREPARE_V2,
@@ -790,17 +800,17 @@ impl Context {
             flags,
             list: list.as_raw(),
             render: f.render,
-            jitter: f.jitter,
-            vectors_scale: f.vectors_scale.map(|v| if v == 0.0 { 1.0 } else { v }),
-            frame_ms,
+            jitter: ffx::sanitize_jitter(f.jitter).0,
+            vectors_scale: ffx::sanitize_motion_scale(f.vectors_scale).0,
+            frame_ms: ffx::sanitize_frame_ms(frame_ms).0,
             reset: f.reset,
-            near: f.planes[0],
-            far: f.planes[1],
-            fov: f.fov,
+            near,
+            far,
+            fov: ffx::sanitize_fov(f.fov).0,
             // As AMD's sample: the runtime's own unit.
             meters: 0.0,
-            depth: ffx::resource(f.depth, ffx::STATE_COMPUTE_READ),
-            vectors: ffx::resource(f.vectors, ffx::STATE_COMPUTE_READ),
+            depth: ffx::resource_with_format(f.depth, ffx::STATE_COMPUTE_READ, 0, ffx::Slot::Depth),
+            vectors: ffx::resource_with_format(f.vectors, ffx::STATE_COMPUTE_READ, 0, ffx::Slot::MotionVectors),
             position: f.position,
             up: f.up,
             right: f.right,

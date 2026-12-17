@@ -22,14 +22,14 @@ pub(super) fn paint(s: &Snapshot, height: u32) -> Canvas {
         (format!("{:.0}", s.fps), 600, O_WHITE),
         ("FPS".into(), 400, O_LABEL),
     ];
-    if s.generation.0 > 1 {
+    if s.generation.0 > 1 && panels::graph().output {
         parts.push(("FG".into(), 400, O_LABEL));
         parts.push((format!("{:.0}", s.screen_fps), 600, O_MINT));
     }
     if panels::shows(Part::SmallDetail) {
         parts.push((format!("{:.1}", s.frame_ms), 600, O_WHITE));
         parts.push(("ms".into(), 400, O_LABEL));
-        if s.counted {
+        if s.counted && panels::graph().lows {
             parts.push(("1% LOW".into(), 400, O_LABEL));
             parts.push((format!("{:.0}", s.low1_fps), 600, O_WHITE));
         }
@@ -78,6 +78,34 @@ pub(super) fn paint(s: &Snapshot, height: u32) -> Canvas {
             Align::Left,
             t,
         ) / k;
+        if i == 1 && !s.trace.is_empty() {
+            // Draw the trace after the FPS label, even when it is the last field.
+            let config = panels::graph();
+            let max = s.trace.iter().copied().fold(33.34f32, f32::max);
+            let mut last = None;
+            for (j, &ms) in s.trace.iter().enumerate() {
+                let col = if ms > config.threshold {
+                    config.spike
+                } else {
+                    config.ink
+                };
+                let y = ((28. - ms / max * 22.) * k) as i32;
+                let prev = last.unwrap_or(y);
+                let px = ((x + 6. + j as f32) * k) as i32;
+                for u in 0..k.ceil() as i32 {
+                    let (top, bottom) = if config.bars {
+                        (y, (28. * k) as i32)
+                    } else {
+                        (prev.min(y), prev.max(y) + (config.thickness * k).round().max(1.) as i32 - 1)
+                    };
+                    for v in top..=bottom {
+                        c.put(px + u, v, col, 1.);
+                    }
+                }
+                last = Some(y);
+            }
+            x += 104.;
+        }
     }
     let w = (((x + pad) * k).ceil() as u32).min(c.w);
     let mut out = Canvas::new(w, h);

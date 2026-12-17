@@ -8,9 +8,7 @@
 //
 // Arguments are handed on to launch.ps1: "Launch ZonX.exe" -SeriesS, -Intro.
 //
-// Build (no SDK needed, the compiler ships with Windows):
-//   C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:winexe /win32icon:zx.ico
-//     /out:"Launch ZonX.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /resource:pc-defaults.ini /resource:xbox.png /resource:dualsense.png Launcher.cs ZonXForm.cs Bindings.cs
+// Build from the release root with build/neon-launcher.ps1.
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -25,7 +23,7 @@ using System.Windows.Forms;
 
 static class Launcher
 {
-    internal const string Version = "1.2.4";
+    internal const string Version = "1.3.2";
     internal const string Title = "ZonX " + Version;
 
     [STAThread]

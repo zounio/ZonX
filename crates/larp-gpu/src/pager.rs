@@ -1738,7 +1738,59 @@ pub unsafe fn alloc_map(map: *mut u8) -> bool {
     // look or a change of the pause that came while it ran, or loans taken
     // back, are not left to the next hand-out or release (review on #2203).
     t.settle();
+    drop(t);
+    after_hand_out(done);
     done
+}
+
+/// Refusals in a row on one thread past which it yields its core after each
+/// ([`after_hand_out`]); upstream #6659's threshold (from #5963).
+const REFUSAL_YIELD_AFTER: u32 = 16;
+
+/// This thread's streak of refused hand-outs after one that `done` or not, and
+/// whether to yield: a title thread that asks again at once after a refusal
+/// (tens of thousands of times a second with the pool full) gives its core to
+/// the threads that free memory, and to the ones the frame waits for, once
+/// the streak is past [`REFUSAL_YIELD_AFTER`]. A yield returns at once when
+/// nothing else is ready; nothing parks (a timed wait would be a 15.6 ms
+/// timer tick, the freezes #6659 removed).
+fn refusal_streak(streak: u32, done: bool) -> (u32, bool) {
+    if done {
+        return (0, false);
+    }
+    let streak = streak.saturating_add(1);
+    (streak, streak > REFUSAL_YIELD_AFTER)
+}
+
+/// `LARP_REFUSAL_YIELD` (default on; `0`/`off` = ask again at once, as
+/// before): [`refusal_streak`] after each hand-out of the title's. Read once.
+fn after_hand_out(done: bool) {
+    static ON: OnceLock<bool> = OnceLock::new();
+    static YIELDS: AtomicU64 = AtomicU64::new(0);
+    thread_local! {
+        static STREAK: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+    let on = *ON.get_or_init(|| {
+        !std::env::var("LARP_REFUSAL_YIELD")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+    });
+    if !on {
+        return;
+    }
+    let yield_now = STREAK.with(|s| {
+        let (streak, yield_now) = refusal_streak(s.get(), done);
+        s.set(streak);
+        yield_now
+    });
+    if yield_now {
+        if YIELDS.fetch_add(1, Relaxed) == 0 {
+            tracing::info!(
+                "streamed memory: a title thread was refused {REFUSAL_YIELD_AFTER}+ times in a row; it now yields its \
+                 core after each further refusal (LARP_REFUSAL_YIELD=0 for none)"
+            );
+        }
+        std::thread::yield_now();
+    }
 }
 
 /// [`alloc_map`] under the title's lock, `t`.
@@ -2282,6 +2334,20 @@ pub(crate) fn line(frames: f64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_refusal_streak_yields_past_its_threshold_and_ends_at_a_hand_out() {
+        use super::{REFUSAL_YIELD_AFTER, refusal_streak};
+        let mut streak = 0;
+        for _ in 0..REFUSAL_YIELD_AFTER {
+            let (next, yield_now) = refusal_streak(streak, false);
+            assert!(!yield_now);
+            streak = next;
+        }
+        assert_eq!(refusal_streak(streak, false), (REFUSAL_YIELD_AFTER + 1, true));
+        assert_eq!(refusal_streak(streak + 1, true), (0, false));
+        assert_eq!(refusal_streak(u32::MAX, false), (u32::MAX, true));
+    }
+
     use super::*;
     use std::time::{Duration, Instant};
 

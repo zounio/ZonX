@@ -1,4 +1,4 @@
-# Setup, Quick Start & Save Migration Guide
+# ZonX 1.3.2 setup and save migration
 
 > **Important:** This repository (**ZonX**, `github.com/zounio/ZonX`) contains **only** the open-source `ZonX.exe` compatibility layer (`GPL-3.0-or-later`). It contains **no** game files, assets, or proprietary SDK DLLs.
 
@@ -11,15 +11,16 @@ To run the game, you need **two things**:
 2. **The full ZonX runtime folder** (which includes `configure.cmd`, `series-s.cmd`, `series-x.cmd`, `options.ini`, `bin\dlss\`, `bin\fsr\`, and `bin\shader-replace\`).
 
 > [!WARNING]
-> **Download a `ZonX-1.2-windows-x64.zip` release package (not "Source code (zip)")!**
+> **Download a `ZonX-1.3.2-windows-x64.zip` release package (not "Source code (zip)")!**
 > Running `ZonX.exe` outside a `ZonX\bin\` folder without `shader-replace\` will fail immediately with:
 > `Error: no replacement shaders: none of these folders exists: ...\shader-replace`
-> Download the **`ZonX-1.2-windows-x64.zip`** from [**Releases**](https://github.com/zounio/ZonX/releases/tag/v1.2) for a first install, or extract **`ZonX-1.2-windows-x64-update.zip`** over an existing `ZonX\` folder to update without losing saves or caches.
+> Download the **`ZonX-1.3.2-windows-x64.zip`** from [**Releases**](https://github.com/zounio/ZonX/releases) for a first install.
 
 Expected `ZonX\` folder layout:
 ```text
 ZonX\
 ├── Launch ZonX.exe
+├── Advanced Shader.cmd
 ├── configure.cmd
 ├── series-s.cmd
 ├── series-x.cmd
@@ -83,7 +84,10 @@ Since **v1.1.8 (#852)**, `ZonX.exe` automatically prefers high-performance hardw
 >
 > **Prefer separate one-click launchers for KB+M, Xbox, and PlayStation gamepads?** See [docs/launchers/README.md](launchers/README.md) for pure-ASCII `.bat` templates with matching on-screen prompts (`keys` / `xbox` / `playstation` + DualSense adaptive triggers).
 
-### Step 5 — Wait for Shader Precompilation at Startup!
+### Step 5 — Choose shader math and wait for prewarm
+
+Select **Launch game** in ZonX. On your first launch, choose **Normal** or **Advanced**. Advanced can improve performance on supported AMD RDNA GPUs, but may cause visual artifacts. To switch later, close the game and run **Advanced Shader.cmd**. Normal uses `cache` and Advanced uses `cache-advanced`.
+
 On first launch (or after clearing `ZonX\cache`), **all keyboard, mouse, and controller input is intentionally held** until the pipeline compilation counter at the top of the window reaches 100%. Once `play.log` prints:
 ```text
 pipelines: every queued one is made, the title gets its input
@@ -103,56 +107,22 @@ Right after the counter reaches 100%, the title lands on its idle screen, which 
 
 ---
 
-## 4. Migrating Game Saves (Darner / VIctory / FoxHound ↔ ZonX)
+## 4. Transfer saves to ZonX
 
-Saves are **100% compatible** across Darner, VIctory, FoxHound, and ZonX because they all use the same Xbox save container format — **as long as you copy BOTH `saves` and `storage` into the exact folder level**:
+1. Close the game and back up the source and destination profiles.
+2. Open the previous installation’s active profile folder under `data/7952987A`.
+3. Copy the `saves` and `storage` folders together into `ZonX/data/7952987A`. Keep your current ZonX settings.
+4. Check that the path ends in `7952987A/saves`, with only one `7952987A` folder. An extra level can make the game start with an empty profile.
 
-1. **Close the game completely.**
-2. Open your source save directory:
-   - **Darner:** `%LOCALAPPDATA%\darner\data\7952987A\`
-   - **VIctory / FoxHound:** `%LOCALAPPDATA%\victory\data\7952987A\`
-3. Copy **both** the **`saves`** folder and the **`storage`** folder.
-4. Paste both folders into the active data directory's `7952987A` folder:
-   - **Bundled-launcher example** (`series-s.cmd` / `series-x.cmd`): `ZonX\data\7952987A\saves\` and `ZonX\data\7952987A\storage\`, because those launchers set `LARP_DATA_DIR` to the package's `data` folder.
-   - **Custom launcher / custom data directory**: `<data_dir>\7952987A\saves\` and `<data_dir>\7952987A\storage\`, where `<data_dir>` is the effective `LARP_DATA_DIR` value. Run `ZonX.exe config` in the same environment to see it.
-
-
-
-> [!IMPORTANT]
-> If you only copy `saves` without `storage`, or accidentally create an extra nested folder (`ZonX\data\7952987A\7952987A\saves`), the game will treat the profile as empty, start from scratch, and overwrite it! Always keep a backup copy first.
+For a custom data directory, check `LARP_DATA_DIR` in your launch environment. Run `ZonX.exe config` in that same environment to see the effective path.
 
 ---
 
-## 5. Optional upstream launcher example
+## 5. Launch ZonX
 
-The following example targets the upstream LarpCity repository. Use `Launch ZonX.exe` for ZonX packages.
+Open **Launch ZonX.exe** beside `options.ini`. Choose your controls, console profile and graphics settings. The launcher saves those choices in `launcher.ini`. Use **Launch game** to start with the correct data folder, shader cache and replacement shaders.
 
-Larp does not require an external launcher, but if you want to build and launch LarpCity from **AmericasLauncher** (credit to `u/xI_AM_AFRICAx`):
-
-1. Close **AmericasLauncher**.
-2. Open `<AmericasLauncher>\Data\runners.json` in Notepad.
-3. Add a comma `,` after the last `}` entry before the closing `]`, and add:
-   ```json
-   {
-     "id": "larp",
-     "name": "LarpCity",
-     "gitUrl": "https://github.com/larpcity/larp.git",
-     "dependencies": [
-       { "name": "Git", "wingetId": "Git.Git", "check": "command:git" },
-       { "name": "Visual Studio Build Tools (C++)", "wingetId": "Microsoft.VisualStudio.2022.BuildTools", "check": "vsbuildtools" },
-       { "name": "Rust (rustup)", "wingetId": "Rustlang.Rustup", "check": "command:rustup" }
-     ],
-     "buildCommands": [
-       "cargo build --release -p larp"
-     ],
-     "exe": "target\\release\\larp.exe",
-     "launchArgs": "run \"{gameExe}\" --execute",
-     "notes": "LarpCity build of larp (github.com/larpcity/larp). Not CNF's original larp or another fork.",
-     "recommended": {}
-   }
-   ```
-4. To skip the intro video as the package's `series-x.cmd` / `series-s.cmd` do, end `launchArgs` with ` -- -skipToIIS`: `"launchArgs": "run \"{gameExe}\" --execute -- -skipToIIS"` (everything after `--` goes to the game). Leave it out to keep the intro.
-5. Note that when launching outside `Larp\bin\`, you must also point `LARP_SHADER_REPLACE`, `LARP_DLSS_PATH`, and `LARP_FSR_PATH` to the folders from the Larp runtime package.
+Check the first build line in `logs/play.log` if you have several installations. F9 and F10 show the version of the running ZonX executable.
 
 ---
 

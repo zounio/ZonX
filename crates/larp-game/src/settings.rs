@@ -172,7 +172,7 @@ impl Target {
             Target::HdrPeakNits => Some("the display's own"),
             Target::HudPlacement => Some("centered"),
             Target::HudScale | Target::CrowdDensity | Target::TrafficDensity => Some("100%"),
-            Target::Reflex => Some("on"),
+            Target::Reflex => Some("off"),
             Target::AntiLag2 => Some("off"),
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
@@ -982,7 +982,7 @@ pub const SETTINGS: &[Setting] = &[
         target: field(0x56C, Kind::Bool),
         choices: SWITCH,
         when: When::Reset,
-        env: None,
+        env: Some("LARP_MOTION_BLUR"),
     },
     Setting {
         key: "motion_blur_limit",
@@ -1023,7 +1023,7 @@ pub const SETTINGS: &[Setting] = &[
             c("29", 29.0), c("30", 30.0),
         ],
         when: When::Now,
-        env: None,
+        env: Some("LARP_GAMMA"),
     },
     Setting {
         key: "sync_interval",
@@ -1034,7 +1034,7 @@ pub const SETTINGS: &[Setting] = &[
         target: field(0x664, Kind::U32),
         choices: &[c("1", 1.0), c("2", 2.0), c("3", 3.0), c("4", 4.0)],
         when: When::Reset,
-        env: None,
+        env: Some("LARP_SYNC_INTERVAL"),
     },
     untested("desired_fps", "Desired frame rate", "A frame rate the title keeps beside the cap; no reader of it was found.", 0x49c, Kind::U32, &[c("30", 30.0), c("40", 40.0), c("60", 60.0)], When::Now),
     untested("directional_shadow_quality", "Sun shadow quality", "Quality of the sun's shadows.", 0x4a0, Kind::I32, QUALITY, When::Reset),
@@ -1145,10 +1145,10 @@ mod picture_effect_tests {
     }
 
     #[test]
-    fn motion_blur_is_the_titles_own_field_and_has_no_variable() {
+    fn motion_blur_is_the_titles_own_field_with_a_launcher_override() {
         let s = option("motion_blur");
         assert_eq!(s.target, Target::Field { at: 0x56C, kind: Kind::Bool });
-        assert_eq!(s.env, None);
+        assert_eq!(s.env, Some("LARP_MOTION_BLUR"));
         // A field's default is the title's value.
         assert_eq!(s.target.layer_default(), None);
     }

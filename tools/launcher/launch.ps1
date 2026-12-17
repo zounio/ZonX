@@ -1,15 +1,10 @@
-# cnf-ports build: the AMD-fixes build (amd-fixes-on-e976492) + switches ported from the cnf-extras package
-# (branch cnf-ports). Same translator as the AMD-fixes build, so it shares cache\ and shader-replace\.
-# Each switch below can be turned off alone by putting a # in front of its line.
-# (branch amd-fixes-on-e976492): bin\larp-amdfix.exe with its own cache\ and bin\shader-replace\
-# (saves and settings in data\ are shared).
 # Starts the game with the program in this folder, in its window, and waits for it to end. Started by
 # series-x.cmd (the game sees an Xbox Series X) and series-s.cmd (which passes -SeriesS); both hand on
 # -Intro, which keeps the game's intro video.
 #
 # The game's folder is read from game-dir.txt (configure.cmd writes it), the frame-rate cap and the
 # stream budget from options.ini, both in the package's folder, at each launch. The shader cache, the
-# game's saves and settings, and the log stay there too: cache\, data\, logs\play.log (written anew at
+# game's saves and settings, and the log stay there too: cache\ or cache-advanced\, data\, logs\play.log (written anew at
 # each launch).
 param([switch]$Intro, [switch]$SeriesS, [switch]$CpuSample, [switch]$Prewarm, [switch]$NoPrewarm, [switch]$Setup)
 $ErrorActionPreference = 'Stop'
@@ -36,7 +31,7 @@ if (-not $title) { throw "no game_scarlett_master.exe or game.exe in ${gameDir}:
 
 # options.ini: `key = value` lines, `;` starts a comment. A key left out keeps the value below.
 $ini = Join-Path $here 'options.ini'
-$opt = @{ frame_rate = '60'; stream_budget = 'default'; upscaler_scale = 'default'; amd_generation = 'auto' }
+$opt = @{ frame_rate = '60'; stream_budget = 'default'; upscaler_scale = 'default'; amd_generation = 'auto'; shader_math = 'ask' }
 if (Test-Path $ini) {
     foreach ($line in Get-Content $ini) {
         $t = ($line -replace '[;#].*$', '').Trim()
@@ -46,6 +41,7 @@ if (Test-Path $ini) {
         $opt[$k] = $v
     }
 }
+if (@(Get-Content -LiteralPath $ini -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\s*shader_math\s*=' }).Count -gt 1) { throw 'Duplicate shader_math settings in options.ini.' }
 if ($opt['frame_rate'] -notin '30', '40', '60') {
     throw "${ini}: frame_rate is 30, 40 or 60, not $($opt['frame_rate'])"
 }
@@ -58,9 +54,28 @@ if ($opt['upscaler_scale'] -ne 'default' -and $opt['upscaler_scale'] -notmatch '
 
 # Only these switches: none taken over from the shell this is started in.
 Get-ChildItem env:LARP_* | ForEach-Object { Remove-Item "env:$($_.Name)" }
-$env:LARP_CACHE_DIR = Join-Path $here 'cache'
+$math = $opt['shader_math']
+if ($math -notin 'ask','normal','advanced') { throw 'Set shader_math to ask, normal or advanced in options.ini.' }
+if ($math -eq 'ask') {
+    # A standalone prewarm must not consume the first interactive choice.
+    if ($Prewarm) { $math = 'normal' }
+    else {
+        . (Join-Path $bin 'shader-math.ps1')
+        $math = Show-ZonXShaderChoice
+        if (!$math) { exit 0 }
+        Save-ZonXShaderChoice $ini $math
+    }
+}
+if ($math -eq 'advanced') {
+    $env:LARP_RDNA_FLOAT = '0x1f'
+    $env:LARP_CACHE_DIR = Join-Path $here 'cache-advanced'
+} else {
+    $env:LARP_RDNA_FLOAT = '0xf'
+    $env:LARP_CACHE_DIR = Join-Path $here 'cache'
+}
+Write-Host "Shader math $math (AMD RDNA $env:LARP_RDNA_FLOAT)"
 $env:LARP_DATA_DIR = Join-Path $here 'data'
-$env:LARP_SHADER_REPLACE = Join-Path $bin 'shader-replace'
+# Use the bundled folder beside ZonX.exe so the runtime enforces packaged shader checksums.
 $env:LARP_FRAME_RATE = $opt['frame_rate']
 if ($opt['upscaler_scale'] -ne 'default') { $env:LARP_UPSCALER_SCALE = $opt['upscaler_scale'] }
 $env:LARP_DLSS_PATH = Join-Path $bin 'dlss'
@@ -74,13 +89,11 @@ $env:LARP_OWNED = '9PN4LLBR8RCH,9PLVSSH8849X'
 $env:LARP_PRELOAD_HOT_MAX = 'all'
 # Leave off: '1' DEFERS cached compute pipelines to their first dispatch (fewer made at the menu, more hitching in play).
 # $env:LARP_DEFER_CACHED_COMPUTE = '1'
-# --- cnf-extras ports (all off unless set here) ---
 # Views of per-frame memory named by a ring, not a shape kept for the run: no shape-table exhaustion
 # around minute 8. A line a minute says the counts (gone / gone_verify / differ must stay 0).
 $env:LARP_VIEW_SHAPES = '1'
 # 128 MiB upload and card heaps made ahead on a worker, so none is made on demand in play.
 $env:LARP_HEAP_AHEAD = '1'
-# Small title buffer copies made ahead on a worker at view-write time (cnf-extras).
 $env:LARP_BUFFER_AHEAD = '1'
 # Heap and placed-buffer creations timed; each of 20 ms+ said in the log (report only).
 # $env:LARP_HOST_STALL = 'report'
@@ -89,10 +102,12 @@ $env:LARP_RECSET_GUARD = '1'
 $env:LARP_HOOK_CATCH = '1'
 # Card waits in 1 s slices: a removed device or a 30 s wait ends the run with a reason instead of hanging.
 $env:LARP_CARD_WAIT = '1'
-# antilag2-fg test build: Anti-Lag 2 on, also while FSR frame generation runs (AMD SDK end-of-frame and frame-type signals).
-$env:LARP_ANTILAG2 = '1'
-# Anti-Lag 2's frame-generation signals while FSR frame generation runs (AMD SDK end-of-frame and frame-type markers).
-$env:LARP_ANTILAG2_FG = '1'
+# Graphics defaults for both direct launches and the launcher. Set-ZonXOptions applies user choices.
+$env:LARP_ANTILAG2 = '0'
+$env:LARP_ANTILAG2_FG = '0'
+$env:LARP_REFLEX = 'off'
+$env:LARP_MOTION_BLUR = 'off'
+$env:LARP_SHARPENING = '0'
 # FSR frame generation presented by AMD's own frame-generation swap chain, which paces the generated frames.
 $env:LARP_FSR_FG_PROXY = '1'
 # FSR 4's frame generation (4.0.2) on that swap chain: fewer shadow, particle and edge artifacts than 3.1.
@@ -111,8 +126,8 @@ $env:LARP_SEND_AS_PREPARED = '1'
 # The game's 30 s watchdog fed while one of LARP's own waits is open (never for the game's own hangs).
 $env:LARP_FEED_ON_STALL = '1'
 # Render and recording threads raised to the job pools' priority (the core-reserve half needs a hybrid CPU).
-$env:LARP_RECORD_SIDE = '1'
-$env:LARP_RECORD_SIDE_PARTS = 'priority'
+if (-not $env:LARP_RECORD_SIDE) { $env:LARP_RECORD_SIDE = '1' } # explicit 0 for audio-sensitive hosts
+if (-not $env:LARP_RECORD_SIDE_PARTS) { $env:LARP_RECORD_SIDE_PARTS = 'priority' }
 # Disable mip-drain cap so world textures stream in at full speed.
 $env:LARP_MIPS_BUDGET_MS = '0'
 # -CpuSample (series-x-fp16-cpusample.cmd): where the processor time goes, by function and thread,
@@ -136,9 +151,8 @@ $env:LARP_WORLD_MENU = '1'          # #2109 F10 World page (weather, time, vehic
 # $env:LARP_MIP_BIAS = 'auto-soft'  # v1.3.0: off. The game's own upscaler texture bias now reaches the card by itself (frontier 6d88d32);
 #                                      an extra bias here would add to it (shimmering textures).
 # $env:LARP_MEM_LOG = '1'           # #2073 10s VRAM breakdown + DXGI budget overrun logging
-# v1.2.4 opt-in ports (off until tested on more cards; each is one switch):
 # $env:LARP_MESH_EXACT = '1'         # exact mesh shader vertex/primitive counts (shader-cache change)
-$env:LARP_F16_NATIVE = 'hw-rne'      # RC 6: native SM 6.2 fptrunc + exact RNE fixup (jaxe port; shader-cache change; '1' = software bit-exact, 'hw' = raw fptrunc)
+$env:LARP_F16_NATIVE = 'hw-rne'      # RC 6: native SM 6.2 fptrunc + exact RNE fixup (shader-cache change; '1' = software bit-exact, 'hw' = raw fptrunc)
 # The card decides two switches below: RX 6000 (RDNA 2) is not yet confirmed with LARP_KILLS_GO_ON,
 # and LARP_CASTABLE_FORMATS is for RDNA 4 (RX 9000) only.
 $gpuNames = try { (Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object Name) -join '; ' } catch { '' }
@@ -171,10 +185,8 @@ $env:LARP_COPY_SLAB = '1'           # buffer copies placed in 64 MiB heaps: no 3
 $env:LARP_KEEP_WORLD_LOAD = '1'     # keep the pipelines made during the world load (no ~1.6 s frame at world entry)
 $env:LARP_EVEN_PACING = '1'         # no catch-up frames after a slow one (frame generation shows those as judder)
 $env:LARP_AUDIO_LOCK = '1'          # APU heap pages kept resident (no audio misses after long sessions; 32 GB RAM)
-# --- v1.3.0 (EXPERIMENTAL build: 1% / 0.1% lows can be worse than v1.2.4-amd-full-4; see the release notes) ---
 $env:LARP_PIPELINE_SKIP_MS = '1500'   # a draw is dropped (up to 1.5 s) while its new pipeline is made, instead of a freeze
 $env:LARP_HITCH_MS = '40'             # every frame of 40 ms+ logged with what the layer did in it ('hitch:' in logs\play.log); attach play.log to stutter reports
-# On by themselves; '0' turns each off (try these first if you get more stutter than v1.2.4-amd-full-4):
 # $env:LARP_SHADOW_WAIT = '0'         # shadow draws wait for their pipeline instead of being skipped (fixes far-shadow flicker on AMD)
 # $env:LARP_TILES_AFTER_COPIES = '0'  # texture tile mappings wait for the copies before them (fixes a tile/copy race)
 # Streaming-arena stutter fix (14 December, runtime B96BE26B; remove this line for the old behaviour):
@@ -182,9 +194,8 @@ $env:LARP_ARENA_KEEP_MB = '2048'      # given-back pager blocks stay committed u
 # $env:LARP_PAGER_LINE = '1'        # diagnostic: pager commits/decommits, kept and reused MB every frame line
 # $env:LARP_HITCH_STACKS_MS = '150'   # diagnostic: every thread's stack for a frame still running past 150 ms (large log)
 # $env:LARP_WEATHER_VERIFIED = '1'    # upstream 1.3.1's weather fix (also F10 > World > Weather fix); not together with LARP_WEATHER_FIX
-# --- v1.3.0 RC 2 (EXPERIMENTAL): ports from GimzzyLarp, jaxe, harp, larp-winner and victory-bogdy. Each line can be
 #     commented out on its own; if something looks wrong, turn them off one at a time and tell us which one it was.
-# $env:LARP_MESH_EXACT = '1'          # RC 6: commented out for RDNA 4 (jaxe: caused under-bridge shadow flicker on RX 9070 XT; uncomment on RX 6000 / gun-shop crashes)
+# $env:LARP_MESH_EXACT = '1'          # RC 6: commented out for RDNA 4 (caused under-bridge shadow flicker on RX 9070 XT; uncomment on RX 6000 / gun-shop crashes)
 $env:LARP_TITLE_PRIO_CLAMP = '1'      # the game's threads at above normal at most (priority inversion; fewer 50 ms+ frames)
 $env:LARP_PRIORITY_BOOST = 'keep'     # the game's call turning Windows' priority boost off is answered and not passed on
 $env:LARP_TEXTURE_AT_CACHE = '1'      # per-thread cache for texture lookups (less lock contention on the recording threads)
@@ -209,9 +220,6 @@ if ($ramGb -ge 30) { $env:LARP_DSTORAGE_PREFETCH_MB = '2048' }
 $env:LARP_ASYNC_COMPUTE = '0'         # RC 3: async compute off (+7-9% fps on an RX 9070 XT in the bench); comment out to turn it back on
 # $env:LARP_RECORD_ORDER = '0'        # recording tasks taken as queued instead of longest first
 # $env:LARP_OPT_FENCE_WAIT = '0'      # the game's fence spin back instead of WaitOnAddress
-# --- v1.3.0 RC 3 (EXPERIMENTAL): defaults from the 2026-12-10 bench on an RX 9070 XT. Each line can be commented out.
-$env:LARP_RDNA_FLOAT = '0xf'          # RDNA float forms incl. the legacy multiply (+1% in the bench; shader-cache change)
-$env:LARP_SHARPENING = '0.4'          # FSR's own sharpening at 0.4 (locks F10's sharpening row; 0..1)
 $env:LARP_DSTORAGE_PRIORITY = '0'     # DirectStorage workers at normal priority (unset = below normal)
 $env:LARP_AUDIO_OFFLOAD = '1'         # Opus decode and convolution reverb on their own threads, off the game's mixer thread
 $env:LARP_WEATHER_VERIFIED = '1'      # upstream 1.3.1's verified weather fix (also F10 > Weather fix); not with LARP_WEATHER_FIX
@@ -220,7 +228,7 @@ $env:LARP_NO_AIM_VIGNETTE = '1'       # no vignette / exposure re-meter when aim
 $env:LARP_CASTABLE_FORMATS = 'auto' # RDNA 4 DCC (native AGS detection): written sRGB textures typed + castable instead of typeless (falls back if the driver refuses)
 $env:LARP_DESCRIPTOR_STRIPES = '1'  # up to 1,024 hashed descriptor-slot locks instead of 64 (8 recording threads)
 $env:LARP_MEMORY_ORPHANS = '1'      # free host copies of buffers the game freed after 8 idle frames (less card memory held)
-# $env:LARP_WEATHER_FIX = '1'        # dynamic weather and season fixes (sov87; with it, LARP_WEATHER_VERIFIED gives way)
+# $env:LARP_WEATHER_FIX = '1'        # dynamic weather and season fixes (with it, LARP_WEATHER_VERIFIED gives way)
 # $env:LARP_NO_VIGNETTE = '1'; $env:LARP_NO_LENS_FLARE = '1'   # (LARP_NO_AIM_VIGNETTE is on in the RC 3 block)
 # $env:LARP_LUMASHARPEN = '0.5'      # 0..3; $env:LARP_VIBRANCE = '0.2' # -1..1
 # AMD FSR Ray Regeneration 1.2.0 (RX 9000 / RDNA 4, bin\fsr\amd_fidelityfx_denoiser_dx12.dll):
@@ -232,9 +240,15 @@ $env:LARP_FSR_RR = '0'
 # $env:LARP_FSR_RR_ROUGH_SCALE = '0.5'   # 0.1..1: lower = narrower filter on glossy paint and glass
 # $env:LARP_FSR_RR_STABILITY = '0.5'     # 0..1 history in motion: 0 = no trailing/blurrier, 1 (default) = sharper
 $env:LARP_FSR_RR_BYPASS_TR = '1'         # 1 (default): fused LDS upsample + bypass past the game's reflection temporal pass; 0 = game's pass
-# --- v1.3.0 RC 5 (EXPERIMENTAL): automatic FSR reactive mask generation & full-core preload ---
 # Pipeline compile workers = every logical core instead of AMD's cap of 8 (faster menu/prewarm compiles; comment out to go back).
-$env:LARP_PRELOAD_THREADS = 'max'
+if (-not $env:LARP_PRELOAD_THREADS -and -not $env:LARP_PRELOAD_CPU -and $ramGb -gt 24) {
+    $env:LARP_PRELOAD_THREADS = 'max'
+}
+# Smaller systems use the runtime's memory-aware limits. Preserve explicit overrides.
+if ($ramGb -gt 0 -and $ramGb -le 16) {
+    if (-not $env:LARP_HEAP_AHEAD_UPLOAD_MB) { $env:LARP_HEAP_AHEAD_UPLOAD_MB = '512' }
+    if (-not $env:LARP_HEAP_AHEAD_UPLOAD_HEAPS) { $env:LARP_HEAP_AHEAD_UPLOAD_HEAPS = '2' }
+}
 # Captures pre-alpha scene colour and runs AMD's GenerateReactiveMask before FSR upscaling to reduce
 # ghosting on rain, particles, glass, and vehicle lights. Set to '0' to disable.
 $env:LARP_FSR_REACTIVE = '1'
@@ -242,12 +256,10 @@ $env:LARP_FSR_REACTIVE_THRESHOLD = '0'       # 0 = continuous 0..1 mask (default
 $env:LARP_FSR_REACTIVE_SCALE = '0.8'         # 0..4 (default 0.8)
 # $env:LARP_FSR_REACTIVE_CUTOFF = '0.2'      # 0..1 (default 0.2)
 # $env:LARP_FSR_REACTIVE_BINARY = '0.9'      # 0..1 (default 0.9, used only when THRESHOLD=1)
-# --- v1.3.0 RC 6 (EXPERIMENTAL): AMD AGS SDK + Jaxe perf/graphics ports ---
 # Zero-cost Depth of Field removal: zeroes circle-of-confusion clamps in the 23 DoF shaders (comment out to keep game DoF).
 # $env:LARP_DOF = 'off'   # ZonX: not set (game DoF kept); DoF can instead be removed with the F10 depth_of_field row / LARP_DEPTH_OF_FIELD=0 (one mechanism at a time)
 # 0.5 ms Windows timer tick via NtSetTimerResolution for tighter audio mixer sleeps and frame-pacing wakes (500..1000 us).
 $env:LARP_TIMER_RES_US = '500'
-# --- v1.3.0 RC 7 (EXPERIMENTAL): RDNA 4 Wave32 + Agility SDK 1.621.0 + aiming/streaming stutter fixes ---
 # Native SM 6.6 Wave32 mesh shaders (cuts mesh VGPR pressure and doubles occupancy on RDNA 4; shader-cache change).
 $env:LARP_MESH_WAVE32 = '1'
 # Route small/heap buffer copies onto the graphics queue to eliminate cross-queue SDMA/WDDM fence stalls.
@@ -317,7 +329,7 @@ $args_ += '--'
 if (-not $Intro) { $args_ += '-skipToIIS' }
 Write-Host ''
 Write-Host '  ==============================================' -ForegroundColor Magenta
-Write-Host '     ZonX 1.2.4' -ForegroundColor Cyan
+Write-Host '     ZonX 1.3.2' -ForegroundColor Cyan
 Write-Host '  ==============================================' -ForegroundColor Magenta
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, stream budget $($opt['stream_budget'])"
@@ -332,3 +344,4 @@ Get-Content "$log.err" | Add-Content $log
 Remove-Item -LiteralPath "$log.err"
 Write-Host "exit $($p.ExitCode)"
 exit $p.ExitCode
+

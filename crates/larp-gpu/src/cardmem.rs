@@ -511,6 +511,17 @@ impl Pressure {
 static PRESSURE_LEVEL: AtomicU64 = AtomicU64::new(0);
 /// The frame the pressure was last stepped in.
 static PRESSURE_FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
+// A zero DXGI budget is an unknown reading. Pool refusals still count independently.
+fn texture_pressure(f: Figures) -> bool {
+    f.budget != 0 && f.used > f.target()
+}
+
+#[test]
+fn unknown_budget_does_not_thin_textures() {
+    assert!(!texture_pressure(Figures { budget: 0, system: 0, used: 1 << 30 }));
+    assert!(texture_pressure(Figures { budget: 1 << 30, system: 1 << 30, used: 1 << 30 }));
+}
+
 /// The pressure and the refusal count at its last step.
 static PRESSURE: Mutex<(Pressure, u64)> = Mutex::new((Pressure::NEW, 0));
 
@@ -530,7 +541,7 @@ pub(crate) fn pressure_tick(frame: u64) {
     let (p, seen) = &mut *g;
     let refused = refused_total.saturating_sub(*seen);
     *seen = refused_total;
-    let card_over = figures().is_some_and(|f| f.used > f.target());
+    let card_over = figures().is_some_and(texture_pressure);
     let pool_milli = if budget == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(budget)) as u64 };
     if frame % 600 == 0 {
         tracing::debug!(

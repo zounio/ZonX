@@ -71,6 +71,51 @@ impl Fields {
     }
 }
 
+// Clancy limits sampler diagnostics with an atomic. Keep ZonX's first 16
+// distinct pairs, publishing each once without locking the hot read path.
+#[derive(Default)]
+struct BiasLog([std::sync::OnceLock<u64>; 16]);
+
+impl BiasLog {
+    fn first_seen(&self, first: f32, second: f32) -> bool {
+        let key = (u64::from(first.to_bits()) << 32) | u64::from(second.to_bits());
+        if self.0[15].get().is_some() {
+            return false;
+        }
+        for slot in &self.0 {
+            let mut inserted = false;
+            if *slot.get_or_init(|| {
+                inserted = true;
+                key
+            }) == key {
+                return inserted;
+            }
+        }
+        false
+    }
+}
+
+fn note_bias(first: f32, second: f32, bias: f32) {
+    static SEEN: BiasLog = BiasLog([const { std::sync::OnceLock::new() }; 16]);
+    if SEEN.first_seen(first, second) {
+        tracing::info!(first, second, host = bias, "samplers: the title's level bias (its upscaler's is the second)");
+    }
+}
+
+#[test]
+fn bias_log_caps_distinct_pairs_across_threads() {
+    let log = BiasLog::default();
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..8).map(|_| scope.spawn(|| log.first_seen(0.0, -1.5))).collect();
+        assert_eq!(workers.into_iter().map(|w| w.join().unwrap() as usize).sum::<usize>(), 1);
+    });
+    for i in 1..16 {
+        assert!(log.first_seen(i as f32, -1.5));
+        assert!(!log.first_seen(i as f32, -1.5));
+    }
+    assert!(!log.first_seen(0.0, 0.0));
+}
+
 /// The host's level bias for the console description's two, its LOD bias
 /// (word 11) and its secondary LOD bias (word 12): their sum, within what
 /// the host takes.
@@ -89,19 +134,6 @@ impl Fields {
 /// bias at +0x30 of the description). Left out, every texture is sampled
 /// as the render size would sample it, not the output's, and the upscaler
 /// has a level or two less to work with.
-/// Says each new pair of the title's two biases with what the host takes for
-/// them (the first 16): the upscaler's is the second (`level_bias`).
-fn note_bias(first: f32, second: f32, bias: f32) {
-    use std::sync::Mutex;
-    static SEEN: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
-    let key = (first.to_bits(), second.to_bits());
-    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    if seen.len() < 16 && !seen.contains(&key) {
-        seen.push(key);
-        tracing::info!(first, second, host = bias, "samplers: the title's level bias (its upscaler's is the second)");
-    }
-}
-
 fn level_bias(first: f32, second: f32) -> f32 {
     /// `LOD_BIAS_SEC`'s range: six bits, four of them fraction.
     const SECOND: (f32, f32) = (-2.0, 31.0 / 16.0);

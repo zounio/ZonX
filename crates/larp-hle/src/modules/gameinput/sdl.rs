@@ -234,6 +234,9 @@ struct Shared {
     rumble_dirty: AtomicBool,
 }
 
+/// SDL owns its slots independently of the native HID backend.
+pub(super) static SONY_SLOTS: [AtomicBool; PADS] = [const { AtomicBool::new(false) }; PADS];
+
 /// The source: SDL's pads, the keyboard as with XInput.
 pub(super) struct Sdl {
     shared: Arc<Shared>,
@@ -482,6 +485,7 @@ impl Thread<'_> {
             // SAFETY: an open gamepad, closed once.
             unsafe { (self.api.close_gamepad)(pad.gamepad) };
             self.pads[slot] = None;
+            SONY_SLOTS[slot].store(false, Ordering::Relaxed);
             lock(&self.shared.pads)[slot] = None;
         }
         self.refused.retain(|id| listed.contains(id));
@@ -512,6 +516,7 @@ impl Thread<'_> {
                 playstation::Sony::of(vendor, product)
             };
             tracing::info!(slot, "host pads: connected: {name}");
+            SONY_SLOTS[slot].store(sony.is_some(), Ordering::Relaxed);
             let raw = Raw::read(&self.api, gamepad);
             self.pads[slot] = Some(Pad {
                 id,

@@ -203,8 +203,7 @@ pub fn ask_depth_of_field(kept: bool) {
     ask(&KEEP_DEPTH_OF_FIELD, kept, "depth_of_field", |s| s.dof);
 }
 
-/// Keeps the screen gradient behind the dark screen edges (`kept`) or leaves it out of the
-/// composite and of the local-exposure grid together (the `F10` `dark_edges` row,
+/// Selects the final colour variant without changing its local exposure guide (the `F10` `dark_edges` row,
 /// `LARP_DARK_EDGES`); as [`ask_depth_of_field`].
 pub fn ask_dark_edges(kept: bool) {
     ask(&KEEP_DARK_EDGES, kept, "dark_edges", |s| s.gradient);
@@ -240,7 +239,7 @@ fn postfx_asked() -> Strips {
                 depth_of_field = !asked.dof,
                 dark_edges = !asked.gradient,
                 "screen effects left out (F10 depth_of_field / dark_edges, LARP_DEPTH_OF_FIELD / LARP_DARK_EDGES = 0): \
-                 the programs they change are translated without them"
+                 the final composite preserves the exposure guide"
             );
         }
         asked
@@ -250,8 +249,14 @@ fn postfx_asked() -> Strips {
 /// Which of the screen effects asked to be left out ([`postfx_asked`]) change the program of
 /// `container` (`larp_shader::emit::postfx_strips_for`: only a program of exactly the shape
 /// looked for); none when none is asked, without a look at the container.
+pub(crate) fn clear_edges() -> bool {
+    postfx_asked().gradient
+}
+
 fn postfx_strips(container: &[u8]) -> Strips {
-    let asked = postfx_asked();
+    // Darner 4011ba1: translated composites and the exposure grid must
+    // preserve the same gradient. Only the replacement can split the colours.
+    let asked = Strips { gradient: false, ..postfx_asked() };
     if !asked.any() {
         return Strips::default();
     }

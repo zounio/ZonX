@@ -830,6 +830,8 @@ impl Refusal {
 
 /// The layer's record of a host structure, by its name in [`MAP`].
 struct Structure {
+    // Unique per publication, even for an in-place rebuild at the same address.
+    revision: u64,
     /// The buffer it lies in: the [`Block`] of the title's structure memory its name lies in, or
     /// its [`Slab`]'s ([`lease`](Structure::lease)).
     resource: ID3D12Resource,
@@ -1010,7 +1012,9 @@ fn top_view(s: &Structure) -> TopView {
 /// Maps `s` at `at`, returning any replaced structure so the caller can drop it after
 /// releasing [`MAP`].
 #[must_use]
-fn put(m: &mut BTreeMap<u64, Structure>, at: u64, s: Structure) -> Option<Structure> {
+fn put(m: &mut BTreeMap<u64, Structure>, at: u64, mut s: Structure) -> Option<Structure> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    s.revision = NEXT.fetch_add(1, Ordering::Relaxed);
     let new = bottom(&s);
     if let Some(r) = &s.range {
         r.owners.fetch_add(1, Ordering::Relaxed);
@@ -1057,6 +1061,14 @@ fn gone(m: &mut BTreeMap<u64, Structure>, at: u64) -> Option<Structure> {
 }
 
 /// Removes the structure mapped at `at` and drops it after releasing [`MAP`].
+// Never discard a replacement published by another recorder during preparation.
+fn remove_revision(at: u64, revision: Option<u64>) {
+    let old = map().as_mut().and_then(|m| {
+        if m.get(&at).map(|s| s.revision) == revision { gone(m, at) } else { None }
+    });
+    drop(old);
+}
+
 fn remove_at(at: u64) {
     let old = map().as_mut().and_then(|m| gone(m, at));
     drop(old);
@@ -2649,6 +2661,7 @@ fn reuse(dest: u64, hit: cache::Hit) {
         m,
         dest,
         Structure {
+            revision: 0,
             resource: lease.resource.clone(),
             gpu: lease.gpu,
             size: lease.len,
@@ -2836,6 +2849,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
             m,
             dest,
             Structure {
+                revision: 0,
                 resource,
                 gpu,
                 size,
@@ -3633,10 +3647,13 @@ fn ranges_overlap((a0, a1): (u64, u64), (b0, b1): (u64, u64)) -> bool {
 fn batch_needs_barrier(
     active_scratch: &mut Vec<(u64, u64)>,
     active_dest: &mut Vec<(u64, u64)>,
+    level: &mut Option<bool>,
+    top: bool,
     scratch: (u64, u64),
     dest: (u64, u64),
 ) -> bool {
-    let overlaps = active_scratch.iter().any(|&r| ranges_overlap(scratch, r))
+    let changed_level = level.replace(top).is_some_and(|previous| previous != top);
+    let overlaps = changed_level || active_scratch.iter().any(|&r| ranges_overlap(scratch, r))
         || active_dest.iter().any(|&r| ranges_overlap(dest, r));
     if overlaps {
         active_scratch.clear();
@@ -3672,6 +3689,20 @@ fn build_writes(updating: bool, standing: Option<u64>, full: u64) -> u64 {
 #[inline]
 fn build_room(span: Option<u64>, range: Option<u64>) -> u64 {
     span.unwrap_or(u64::MAX).min(range.unwrap_or(u64::MAX))
+}
+
+/// A compact update can become a full build after its original source is replaced.
+/// Only request a larger sparse span inside the original title allocation.
+fn needs_larger_span(span: Option<u64>, range: u64, writes: u64) -> bool {
+    span.is_some_and(|size| size < writes) && writes <= range
+}
+
+#[test]
+fn fallback_growth_respects_title_allocation() {
+    assert!(needs_larger_span(Some(64), 128, 128));
+    assert!(!needs_larger_span(Some(64), 127, 128));
+    assert!(!needs_larger_span(Some(64), 128, 64));
+    assert!(!needs_larger_span(None, 128, 128));
 }
 
 /// Stable signature of an RT structure's geometry/instance layout for validating in-place
@@ -3877,7 +3908,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     let mut tops: Vec<(u64, ID3D12Resource, u64, Option<Arc<Span>>, Option<Arc<Holds>>)> = Vec::new();
     {
         let mut table_cursor = 0;
-        for (k, job) in jobs.iter_mut().enumerate() {
+        'jobs: for (k, job) in jobs.iter_mut().enumerate() {
             let instances = next_indexed(&tables, &mut table_cursor, k);
             if job.top && job.count > 0 && job.array.is_none() {
                 // No room for its instance array (counted).
@@ -3889,251 +3920,272 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 remove_at(job.dest);
                 continue;
             }
-            // The structure mapped there now (its level, whether it takes updates, its size,
-            // buffer and address, its range of a slab, its positions range, and the flags and
-            // geometry signature it was built with): the map is not locked over the host's calls
-            // or pool/slab allocations below.
-            let mapped = map_read().as_ref().and_then(|m| m.get(&job.dest)).map(|s| {
-                (
-                    s.top,
-                    s.updatable,
-                    s.size,
-                    s.resource.clone(),
-                    s.gpu,
-                    s.lease.clone(),
-                    s.range.clone(),
-                    s.build_flags,
-                    s.geom_sig,
-                )
-            });
-            let geom_sig = geom_signature(job.top, job.count, &job.geometries);
-            let mapped_size = mapped.as_ref().map(|s| s.2);
-            let mapped_gpu = mapped.as_ref().map(|s| s.4);
-            let mapped_range = mapped.as_ref().and_then(|s| s.6.clone());
-            let mut flags = job.flags;
-            let update = flags & 0x20 != 0;
-            // (D3D12 updates in place only a structure built with the same flags and the same
-            // geometry or instance layout: [`update_compatible`])
-            if update
-                && !mapped
-                    .as_ref()
-                    .is_some_and(|s| update_compatible((s.0, s.1, s.7, s.8), job.top, flags, geom_sig))
-            {
-                C[C_UPDATE_WITHOUT].fetch_add(1, Ordering::Relaxed);
-                flags &= !0x20;
-            }
-            // SAFETY: a live buffer.
-            let instance_descs = instances.map_or(0, |t| unsafe { t.0.GetGPUVirtualAddress() });
-            let inputs = host_inputs(job.top, flags, job.count, &job.geometries, instance_descs);
-            crate::rtfast::built(job.top, flags); // `LARP_RT_FAST_TRACE` (counts)
-            let info = job.info;
-            let updating = flags & 0x20 != 0;
-            let compactable = flags & ALLOW_COMPACTION != 0;
-            // (buffer, address, the structure's range of a slab) it is built into. One the
-            // title allocated: at its destination, in its block ([`placed`]), the console's
-            // structure the same bytes; an update is in place there. A rehydrate's (a prebuilt
-            // structure, [`Lease`]): into the mapped one's range where that is one and large
-            // enough (the console's rehydrate is in place too, at the same address), else into
-            // a new range, and the mapped one's goes back when the new one replaces it.
-            let placed = match &job.block {
-                Some(block) => Some((block.clone(), job.dest, None)),
-                // (not into a range `LARP_RT_STRUCT_CACHE=1` keeps: other names may map it)
-                None => match mapped.filter(|s| {
-                    s.0 == job.top
-                        && s.2 >= info.ResultDataMaxSizeInBytes
-                        && s.5.as_ref().is_some_and(|l| !l.cached.load(Ordering::Relaxed))
-                }) {
-                    Some(s) => {
-                        C[C_IN_PLACE].fetch_add(1, Ordering::Relaxed);
-                        Some((s.3, s.4, s.5))
-                    }
-                    None => Lease::take(info.ResultDataMaxSizeInBytes)
-                        .map(|l| (l.resource.clone(), l.gpu, Some(Arc::new(l)))),
-                },
-            };
-            let Some((resource, gpu, lease)) = placed else {
-                remove_at(job.dest);
-                continue;
-            };
-            // A build writes no more than its span in a reserved block ([`built`]) nor than the
-            // range the title gave its destination, read at the call: an update the structure
-            // there no longer takes is a full build here, larger than a compacted structure's
-            // range, and is refused as a structure larger than its range, also where the block
-            // is not reserved. (CNF-KittyGasm 5ca568d2c + 7520e31da: a full build of a compacted
-            // bottom level overwrote the structures packed after it, NVIDIA Xid 13/109.)
-            let writes_len = build_writes(updating, mapped_size, info.ResultDataMaxSizeInBytes);
-            let room = build_room(job.span.as_ref().map(|s| s.1), job.block.as_ref().map(|_| job.range));
-            if writes_len > room {
-                C[C_LARGER].fetch_add(1, Ordering::Relaxed);
-                static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-                if SAID.fetch_add(1, Ordering::Relaxed) < 16 {
-                    tracing::warn!(
-                        at = format_args!("{:#x}", job.dest),
-                        writes = writes_len,
-                        room,
-                        update_asked = job.flags & 0x20 != 0,
-                        updating,
-                        "host ray tracing: a build larger than the range the title gave the structure; refused \
-                         (the first 16 are said)"
-                    );
-                }
-                remove_at(job.dest);
-                continue;
-            }
-            let need = if updating { info.UpdateScratchDataSizeInBytes } else { info.ScratchDataSizeInBytes };
-            let scratch_pos = match job.scratch {
-                // (an update the layer makes a full build needs the full build's scratch, more
-                // than the title gave it)
-                Some((_, range)) if need > range => {
-                    C[C_SCRATCH_SHORT].fetch_add(1, Ordering::Relaxed);
-                    remove_at(job.dest);
-                    continue;
-                }
-                Some((at, _)) => Ok(at),
-                None => {
-                    let offset = scratch_len;
-                    scratch_len += need.max(1).next_multiple_of(256);
-                    Err(offset)
-                }
-            };
-            // (a range of a slab keeps its size; an update keeps the structure's)
-            let size = match &lease {
-                Some(l) => l.len,
-                None if updating => mapped_size.unwrap_or(info.ResultDataMaxSizeInBytes),
-                None => info.ResultDataMaxSizeInBytes,
-            };
-            // A bottom level's copy: in its own range again where its structure is built in
-            // place (an update always is), the range is large enough, and no other live
-            // structure shares it copy-on-write (`owners <= 1`); else allocate a new one
-            // (outside `MAP` so `POOL`/`SPARSE` never contend under `MAP`).
-            let range = if job.top {
-                job.array.clone()
-            } else {
-                let (len, triangles) = copy_len(&job.geometries);
-                let own = mapped_range
-                    .filter(|_| mapped_gpu == Some(gpu))
-                    .filter(|r| r.len >= len && r.owners.load(Ordering::Acquire) <= 1);
-                let range = if triangles == 0 {
-                    None
-                } else if let Some(own) = own {
-                    POS[X_IN_PLACE].fetch_add(1, Ordering::Relaxed);
-                    Some(own)
-                } else {
-                    allocate(len, triangles, false)
-                };
-                if let Some(r) = &range {
-                    writes.push((k, r.clone()));
-                }
-                range
-            };
-            l.keep(&resource);
-            let span = job.span.as_ref().map(|s| s.0.clone());
-            keep_span(l, &span);
-            // (a prebuilt structure's range: not handed out again before this list has run,
-            // should its memory be taken back first)
-            if let Some(lease) = &lease {
-                l.hold(Box::new(lease.clone()));
-            }
-            let holds = instances.map(|t| t.1.clone());
-            if let Some(h) = &holds {
-                keep_holds(l, h);
-            }
-            // Its compacted size's qword.
-            let slot = post.as_ref().filter(|_| compactable).map(|p| {
-                slots += 1;
-                (p.clone(), slots - 1)
-            });
-            let at = slot.as_ref().map(|s| s.1);
-            if job.top {
-                tops.push((job.dest, resource.clone(), gpu, span.clone(), holds.clone()));
-            }
-            let old = {
-                let mut m = map();
-                let m = m.get_or_insert_with(BTreeMap::new);
-                // (an update keeps the full build's qword of the structure it updates, and its own
-                // is its newest update's, [`Structure::compacted_size`])
-                if updating && m.get(&job.dest).is_some_and(Structure::resized) {
-                    C[C_UPDATE_RESIZED].fetch_add(1, Ordering::Relaxed);
-                }
-                let (compacted, updated) =
-                    if updating { (m.get(&job.dest).and_then(|s| s.compacted.clone()), slot) } else { (slot, None) };
-                put(
-                    m,
-                    job.dest,
-                    Structure {
-                        resource,
-                        gpu,
-                        size,
-                        lease,
-                        span,
-                        top: job.top,
-                        updatable: flags & 0x1 != 0,
-                        holds,
-                        range,
-                        compactable,
-                        compacted,
-                        updated,
-                        build_flags: flags & !0x20,
-                        geom_sig,
-                    },
-                )
-            };
-            drop(old);
-            scratch_at.push((scratch_pos, need.max(1), size.max(1)));
-            descs.push((
-                D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC {
-                    DestAccelerationStructureData: gpu,
-                    Inputs: inputs,
-                    SourceAccelerationStructureData: if updating { gpu } else { 0 },
-                    ScratchAccelerationStructureData: 0,
-                },
-                k,
-                at,
-            ));
-            let counter = match (rehydrate, job.top, updating) {
-                (true, ..) => C_REHYDRATES,
-                (_, true, _) => C_TOPS,
-                (_, _, true) => C_UPDATES,
-                _ => C_BUILDS,
-            };
-            C[counter].fetch_add(1, Ordering::Relaxed);
-            #[cfg(feature = "diagnostics")]
-            if job.top {
-                let described = Arc::new(std::mem::take(&mut job.described));
-                with(&TOPS, |m| {
-                    let builds = m.entry(job.dest).or_default();
-                    builds.push_front(described);
-                    builds.truncate(KEPT_BUILDS);
+            for attempt in 0..3 {
+                // The structure mapped there now (its level, whether it takes updates, its size,
+                // buffer and address, its range of a slab, its positions range, and the flags and
+                // geometry signature it was built with): the map is not locked over the host's calls
+                // or pool/slab allocations below.
+                let mapped = map_read().as_ref().and_then(|m| m.get(&job.dest)).map(|s| {
+                    (
+                        s.top,
+                        s.updatable,
+                        s.size,
+                        s.resource.clone(),
+                        s.gpu,
+                        s.lease.clone(),
+                        s.range.clone(),
+                        s.build_flags,
+                        s.geom_sig,
+                        s.revision,
+                    )
                 });
-            } else {
-                let how = match (rehydrate, updating, job.flags & 0x20 != 0) {
-                    (true, ..) => "rehydrated",
-                    (_, true, _) => "updated",
-                    (_, false, true) => "built (an update without a structure)",
-                    _ => "built",
-                };
-                let geometries = job
-                    .geometries
-                    .iter()
-                    .enumerate()
-                    .map(|(g, d)| {
-                        // SAFETY: triangle descriptions (`geometry` makes only those).
-                        let t = unsafe { d.Anonymous.Triangles };
-                        Geometry {
-                            vertex_format: t.VertexFormat.0 as u32,
-                            stride: t.VertexBuffer.StrideInBytes,
-                            vertices: t.VertexCount,
-                            index_format: t.IndexFormat.0 as u32,
-                            indices: t.IndexCount,
-                            transform: t.Transform3x4 != 0,
-                            packed: job.decodes.iter().any(|x| x.0 == g),
-                            quantised: job.positions.iter().any(|x| x.0 == g),
-                            opaque: d.Flags.0 & 1 != 0,
-                            source: job.sources[g],
+                let geom_sig = geom_signature(job.top, job.count, &job.geometries);
+                let revision = mapped.as_ref().map(|s| s.9);
+                let mapped_size = mapped.as_ref().map(|s| s.2);
+                let mapped_gpu = mapped.as_ref().map(|s| s.4);
+                let mapped_range = mapped.as_ref().and_then(|s| s.6.clone());
+                let mut flags = job.flags;
+                let update = flags & 0x20 != 0;
+                // (D3D12 updates in place only a structure built with the same flags and the same
+                // geometry or instance layout: [`update_compatible`])
+                if update
+                    && !mapped
+                        .as_ref()
+                        .is_some_and(|s| update_compatible((s.0, s.1, s.7, s.8), job.top, flags, geom_sig)
+                            && job.block.as_ref().is_some_and(|block| s.4 == job.dest && block == &s.3))
+                {
+                    C[C_UPDATE_WITHOUT].fetch_add(1, Ordering::Relaxed);
+                    flags &= !0x20;
+                }
+                // SAFETY: a live buffer.
+                let instance_descs = instances.map_or(0, |t| unsafe { t.0.GetGPUVirtualAddress() });
+                let inputs = host_inputs(job.top, flags, job.count, &job.geometries, instance_descs);
+                crate::rtfast::built(job.top, flags); // `LARP_RT_FAST_TRACE` (counts)
+                let info = job.info;
+                let updating = flags & 0x20 != 0;
+                let compactable = flags & ALLOW_COMPACTION != 0;
+                // (buffer, address, the structure's range of a slab) it is built into. One the
+                // title allocated: at its destination, in its block ([`placed`]), the console's
+                // structure the same bytes; an update is in place there. A rehydrate's (a prebuilt
+                // structure, [`Lease`]): into the mapped one's range where that is one and large
+                // enough (the console's rehydrate is in place too, at the same address), else into
+                // a new range, and the mapped one's goes back when the new one replaces it.
+                let placed = match &job.block {
+                    Some(block) => Some((block.clone(), job.dest, None)),
+                    // (not into a range `LARP_RT_STRUCT_CACHE=1` keeps: other names may map it)
+                    None => match mapped.filter(|s| {
+                        s.0 == job.top
+                            && s.2 >= info.ResultDataMaxSizeInBytes
+                            && s.5.as_ref().is_some_and(|l| !l.cached.load(Ordering::Relaxed))
+                    }) {
+                        Some(s) => {
+                            C[C_IN_PLACE].fetch_add(1, Ordering::Relaxed);
+                            Some((s.3, s.4, s.5))
                         }
-                    })
-                    .collect();
-                with(&MADE, |m| m.insert(job.dest, Made { how: how.to_owned(), geometries }));
+                        None => Lease::take(info.ResultDataMaxSizeInBytes)
+                            .map(|l| (l.resource.clone(), l.gpu, Some(Arc::new(l)))),
+                    },
+                };
+                let Some((resource, gpu, lease)) = placed else {
+                    remove_revision(job.dest, revision);
+                    continue 'jobs;
+                };
+                // A build writes no more than its span in a reserved block ([`built`]) nor than the
+                // range the title gave its destination, read at the call: an update the structure
+                // there no longer takes is a full build here, larger than a compacted structure's
+                // range, and is refused as a structure larger than its range, also where the block
+                // is not reserved. (CNF-KittyGasm 5ca568d2c + 7520e31da: a full build of a compacted
+                // bottom level overwrote the structures packed after it, NVIDIA Xid 13/109.)
+                let writes_len = build_writes(updating, mapped_size, info.ResultDataMaxSizeInBytes);
+                if needs_larger_span(job.span.as_ref().map(|s| s.1), job.range, writes_len)
+                    && let Some((block, range, Some((sparse, at)))) = range_at(job.dest)
+                    && job.block.as_ref() == Some(&block)
+                    && range >= writes_len
+                    && let Some(span) = sparse.span(at, writes_len)
+                {
+                    job.span = Some((Arc::new(span), writes_len));
+                }
+                let room = build_room(job.span.as_ref().map(|s| s.1), job.block.as_ref().map(|_| job.range));
+                if writes_len > room {
+                    C[C_LARGER].fetch_add(1, Ordering::Relaxed);
+                    static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                    if SAID.fetch_add(1, Ordering::Relaxed) < 16 {
+                        tracing::warn!(
+                            at = format_args!("{:#x}", job.dest),
+                            writes = writes_len,
+                            room,
+                            update_asked = job.flags & 0x20 != 0,
+                            updating,
+                            "host ray tracing: a build larger than the range the title gave the structure; refused \
+                             (the first 16 are said)"
+                        );
+                    }
+                    remove_revision(job.dest, revision);
+                    continue 'jobs;
+                }
+                let need = if updating { info.UpdateScratchDataSizeInBytes } else { info.ScratchDataSizeInBytes };
+                let scratch_pos = match job.scratch {
+                    // (an update the layer makes a full build needs the full build's scratch, more
+                    // than the title gave it)
+                    Some((_, range)) if need > range => {
+                        C[C_SCRATCH_SHORT].fetch_add(1, Ordering::Relaxed);
+                        remove_revision(job.dest, revision);
+                        continue 'jobs;
+                    }
+                    Some((at, _)) => Ok(at),
+                    None => {
+                        Err(scratch_len)
+                    }
+                };
+                // (a range of a slab keeps its size; an update keeps the structure's)
+                let size = match &lease {
+                    Some(l) => l.len,
+                    None if updating => mapped_size.unwrap_or(info.ResultDataMaxSizeInBytes),
+                    None => info.ResultDataMaxSizeInBytes,
+                };
+                // A bottom level's copy: in its own range again where its structure is built in
+                // place (an update always is), the range is large enough, and no other live
+                // structure shares it copy-on-write (`owners <= 1`); else allocate a new one
+                // (outside `MAP` so `POOL`/`SPARSE` never contend under `MAP`).
+                let range = if job.top {
+                    job.array.clone()
+                } else {
+                    let (len, triangles) = copy_len(&job.geometries);
+                    let own = mapped_range
+                        .filter(|_| mapped_gpu == Some(gpu))
+                        .filter(|r| r.len >= len && r.owners.load(Ordering::Acquire) <= 1);
+                    if triangles == 0 {
+                        None
+                    } else if let Some(own) = own {
+                        POS[X_IN_PLACE].fetch_add(1, Ordering::Relaxed);
+                        Some(own)
+                    } else {
+                        allocate(len, triangles, false)
+                    }
+                };
+                // No pool or sparse allocation under MAP. If another recorder published
+                // while we were preparing, re-plan before committing side effects.
+                let mut guard = map();
+                let m = guard.get_or_insert_with(BTreeMap::new);
+                if m.get(&job.dest).map(|s| s.revision) != revision {
+                    drop(guard);
+                    if attempt < 2 { continue; }
+                    tracing::warn!(dest = job.dest, "RT destination kept changing during recording, skipping stale build");
+                    continue 'jobs;
+                }
+                if scratch_pos.is_err() { scratch_len += need.max(1).next_multiple_of(256); }
+                if !job.top && let Some(r) = &range { writes.push((k, r.clone())); }
+                l.keep(&resource);
+                let span = job.span.as_ref().map(|s| s.0.clone());
+                keep_span(l, &span);
+                // (a prebuilt structure's range: not handed out again before this list has run,
+                // should its memory be taken back first)
+                if let Some(lease) = &lease {
+                    l.hold(Box::new(lease.clone()));
+                }
+                let holds = instances.map(|t| t.1.clone());
+                if let Some(h) = &holds {
+                    keep_holds(l, h);
+                }
+                // Its compacted size's qword.
+                let slot = post.as_ref().filter(|_| compactable).map(|p| {
+                    slots += 1;
+                    (p.clone(), slots - 1)
+                });
+                let at = slot.as_ref().map(|s| s.1);
+                if job.top {
+                    tops.push((job.dest, resource.clone(), gpu, span.clone(), holds.clone()));
+                }
+                let old = {
+
+                    // (an update keeps the full build's qword of the structure it updates, and its own
+                    // is its newest update's, [`Structure::compacted_size`])
+                    if updating && m.get(&job.dest).is_some_and(Structure::resized) {
+                        C[C_UPDATE_RESIZED].fetch_add(1, Ordering::Relaxed);
+                    }
+                    let (compacted, updated) =
+                        if updating { (m.get(&job.dest).and_then(|s| s.compacted.clone()), slot) } else { (slot, None) };
+                    put(
+                        m,
+                        job.dest,
+                        Structure {
+                            revision: 0,
+                            resource,
+                            gpu,
+                            size,
+                            lease,
+                            span,
+                            top: job.top,
+                            updatable: flags & 0x1 != 0,
+                            holds,
+                            range,
+                            compactable,
+                            compacted,
+                            updated,
+                            build_flags: flags & !0x20,
+                            geom_sig,
+                        },
+                    )
+                };
+                drop(guard);
+                drop(old);
+                scratch_at.push((scratch_pos, need.max(1), size.max(1)));
+                descs.push((
+                    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC {
+                        DestAccelerationStructureData: gpu,
+                        Inputs: inputs,
+                        SourceAccelerationStructureData: if updating { gpu } else { 0 },
+                        ScratchAccelerationStructureData: 0,
+                    },
+                    k,
+                    at,
+                ));
+                let counter = match (rehydrate, job.top, updating) {
+                    (true, ..) => C_REHYDRATES,
+                    (_, true, _) => C_TOPS,
+                    (_, _, true) => C_UPDATES,
+                    _ => C_BUILDS,
+                };
+                C[counter].fetch_add(1, Ordering::Relaxed);
+                #[cfg(feature = "diagnostics")]
+                if job.top {
+                    let described = Arc::new(std::mem::take(&mut job.described));
+                    with(&TOPS, |m| {
+                        let builds = m.entry(job.dest).or_default();
+                        builds.push_front(described);
+                        builds.truncate(KEPT_BUILDS);
+                    });
+                } else {
+                    let how = match (rehydrate, updating, job.flags & 0x20 != 0) {
+                        (true, ..) => "rehydrated",
+                        (_, true, _) => "updated",
+                        (_, false, true) => "built (an update without a structure)",
+                        _ => "built",
+                    };
+                    let geometries = job
+                        .geometries
+                        .iter()
+                        .enumerate()
+                        .map(|(g, d)| {
+                            // SAFETY: triangle descriptions (`geometry` makes only those).
+                            let t = unsafe { d.Anonymous.Triangles };
+                            Geometry {
+                                vertex_format: t.VertexFormat.0 as u32,
+                                stride: t.VertexBuffer.StrideInBytes,
+                                vertices: t.VertexCount,
+                                index_format: t.IndexFormat.0 as u32,
+                                indices: t.IndexCount,
+                                transform: t.Transform3x4 != 0,
+                                packed: job.decodes.iter().any(|x| x.0 == g),
+                                quantised: job.positions.iter().any(|x| x.0 == g),
+                                opaque: d.Flags.0 & 1 != 0,
+                                source: job.sources[g],
+                            }
+                        })
+                        .collect();
+                    with(&MADE, |m| m.insert(job.dest, Made { how: how.to_owned(), geometries }));
+                }
+                break;
             }
         }
     }
@@ -4190,7 +4242,9 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         // Scratch and destination ranges written since the last UAV barrier of this batch:
         // where the title gives two builds overlapping scratch (or two builds of one batch
         // overlapping destinations, a build and an update of one structure), a UAV barrier
-        // goes between them so they do not race on that memory. Disjoint builds add none.
+        // goes between them so they do not race on that memory. Same-level disjoint builds need none. A scene can read geometry
+        // earlier in this batch even when its destination and scratch are disjoint.
+        let mut active_level = None;
         let mut active_scratch: Vec<(u64, u64)> = Vec::new();
         let mut active_dest: Vec<(u64, u64)> = Vec::new();
         for ((desc, _, slot), &(at, need, dest_size)) in descs.iter_mut().zip(&scratch_at) {
@@ -4201,7 +4255,8 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             let d_addr = desc.DestAccelerationStructureData;
             let s_range = (s_addr, s_addr.saturating_add(need));
             let d_range = (d_addr, d_addr.saturating_add(dest_size));
-            if batch_needs_barrier(&mut active_scratch, &mut active_dest, s_range, d_range) {
+            let top = desc.Inputs.Type == D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+            if batch_needs_barrier(&mut active_scratch, &mut active_dest, &mut active_level, top, s_range, d_range) {
                 l4.ResourceBarrier(&[uav_barrier()]);
             }
             desc.ScratchAccelerationStructureData = s_addr;
@@ -6142,30 +6197,42 @@ mod live_parts_tests {
     }
 
     #[test]
-    fn batch_needs_barrier_only_on_scratch_or_dest_overlap() {
+    fn batch_needs_barrier_on_same_level_overlap() {
         use super::batch_needs_barrier;
 
+        let mut level = None;
         let mut scratch = Vec::new();
         let mut dest = Vec::new();
 
         // Disjoint scratch and destination ranges emit zero barriers.
-        assert!(!batch_needs_barrier(&mut scratch, &mut dest, (0x1000, 0x2000), (0x10000, 0x11000)));
-        assert!(!batch_needs_barrier(&mut scratch, &mut dest, (0x2000, 0x3000), (0x11000, 0x12000)));
+        assert!(!batch_needs_barrier(&mut scratch, &mut dest, &mut level, false, (0x1000, 0x2000), (0x10000, 0x11000)));
+        assert!(!batch_needs_barrier(&mut scratch, &mut dest, &mut level, false, (0x2000, 0x3000), (0x11000, 0x12000)));
         assert_eq!(scratch.len(), 2);
         assert_eq!(dest.len(), 2);
 
         // Overlapping title-supplied scratch range triggers a barrier and resets active sets.
-        assert!(batch_needs_barrier(&mut scratch, &mut dest, (0x1800, 0x2800), (0x12000, 0x13000)));
+        assert!(batch_needs_barrier(&mut scratch, &mut dest, &mut level, false, (0x1800, 0x2800), (0x12000, 0x13000)));
         assert_eq!(scratch, vec![(0x1800, 0x2800)]);
         assert_eq!(dest, vec![(0x12000, 0x13000)]);
 
         // Previous ranges before the barrier no longer collide.
-        assert!(!batch_needs_barrier(&mut scratch, &mut dest, (0x1000, 0x1800), (0x10000, 0x11000)));
+        assert!(!batch_needs_barrier(&mut scratch, &mut dest, &mut level, false, (0x1000, 0x1800), (0x10000, 0x11000)));
 
         // Overlapping destination range (e.g. build + update on same AS) triggers a barrier.
-        assert!(batch_needs_barrier(&mut scratch, &mut dest, (0x4000, 0x5000), (0x12800, 0x13800)));
+        assert!(batch_needs_barrier(&mut scratch, &mut dest, &mut level, false, (0x4000, 0x5000), (0x12800, 0x13800)));
         assert_eq!(scratch, vec![(0x4000, 0x5000)]);
         assert_eq!(dest, vec![(0x12800, 0x13800)]);
+    }
+
+    #[test]
+    fn disjoint_scene_and_geometry_builds_wait_in_both_directions() {
+        let (mut scratch, mut dest, mut level) = (Vec::new(), Vec::new(), None);
+        for (i, (top, needs)) in [(false,false),(false,false),(true,true),(true,false),(false,true)].into_iter().enumerate() {
+            let at = i as u64 * 64;
+            assert_eq!(super::batch_needs_barrier(&mut scratch, &mut dest, &mut level, top,
+                (at, at + 64), (at + 512, at + 576)), needs);
+            if needs { assert_eq!((scratch.len(), dest.len()), (1, 1)); }
+        }
     }
 
     /// The size check `record_jobs` makes before a build is recorded (CNF-KittyGasm 7520e31da).
