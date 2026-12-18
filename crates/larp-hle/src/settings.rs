@@ -1325,7 +1325,15 @@ pub unsafe fn applying(block: *mut u8) {
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
         };
-        let effective = o.written();
+        let mut effective = o.written();
+        // Leave the actual window and swap chain at the selected resolution.
+        if matches!(o.def.target, Target::OutputSize { .. }) {
+            let input = size_of(effective.unwrap_or(was));
+            if let Some((w, h)) = supersample(input, std::env::var("LARP_SUPERSAMPLE").as_deref().unwrap_or("off")) {
+                larp_gpu::set_present_size(input.0, input.1);
+                effective = Some(size(w, h));
+            }
+        }
         if o.def.key == "frame_rate" {
             // The cap the block takes: the frame clock follows it (120 and
             // 240 need a faster clock than the 60 Hz the title asks for).
@@ -1828,4 +1836,23 @@ mod stability_tests {
         assert!(error.is_err());
         assert_eq!(entries, 3);
     }
+}
+
+
+fn supersample((w,h): (u32,u32), choice: &str) -> Option<(u32,u32)> {
+    let (n,d) = match choice {
+        "1.78x" => (4,3), "2.25x" => (3,2), "4x" => (2,1), _ => return None,
+    };
+    let scale = |v: u32| (v.saturating_mul(n) / d) & !1;
+    let result = (scale(w), scale(h));
+    (result.0 > w && result.1 > h && result.0 <= 8192 && result.1 <= 8192).then_some(result)
+}
+
+#[test]
+fn supersampling_changes_only_render_extent() {
+    assert_eq!(supersample((1920,1080),"1.78x"), Some((2560,1440)));
+    assert_eq!(supersample((2560,1440),"2.25x"), Some((3840,2160)));
+    assert_eq!(supersample((3840,2160),"4x"), Some((7680,4320)));
+    assert_eq!(supersample((5120,1440),"4x"), None);
+    assert_eq!(supersample((1920,1080),"off"), None);
 }

@@ -6,7 +6,7 @@ function Show-ZonXShaderChoice {
     [Windows.Forms.Application]::EnableVisualStyles()
     $dialog = New-Object Windows.Forms.Form
     try {
-        $dialog.Text = 'ZonX 1.3.3  |  Shader math'
+        $dialog.Text = 'ZonX 1.3.4  |  Shader math'
         $dialog.StartPosition = 'CenterScreen'
         $dialog.FormBorderStyle = 'FixedDialog'
         $dialog.MaximizeBox = $false

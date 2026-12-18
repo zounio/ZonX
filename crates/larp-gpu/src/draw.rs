@@ -4726,6 +4726,17 @@ impl State {
         }
         let asked = [x, y, z];
         let [x, y, z] = if threads { groups_of(p, asked) } else { asked };
+        let base_param = group_base(p);
+        let [x, y, z] = if larp_shader::emit::rdna2_compute() {
+            let sent = hf4_dispatch_groups([x, y, z], base_param.is_some());
+            if sent != [x, y, z] {
+                once!(pipeline = %p.name, requested = ?[x, y, z], sent = ?sent,
+                    "RDNA HF4: limited oversized direct dispatch");
+            }
+            sent
+        } else {
+            [x, y, z]
+        };
         #[cfg(feature = "diagnostics")]
         if threads {
             let all = |n: [u32; 3]| n.iter().map(|n| u64::from(*n)).product();
@@ -4737,7 +4748,7 @@ impl State {
         list.note_program(|| self.program_text("dispatch"));
         #[cfg(feature = "diagnostics")]
         let recorded = self.record_before(list, true, || format!("dispatch {x}x{y}x{z}"));
-        match group_base(p) {
+        match base_param {
             Some((param, dword)) if x > crate::indirect::PART => {
                 // More than the host runs in one dimension: in parts.
                 // SAFETY: an open list with everything set; the parameter
@@ -4747,7 +4758,7 @@ impl State {
                     while base < x {
                         list.list.SetComputeRoot32BitConstant(param, base, dword);
                         list.list.Dispatch((x - base).min(crate::indirect::PART), y, z);
-                        base += crate::indirect::PART;
+                        base += (x - base).min(crate::indirect::PART);
                     }
                     list.list.SetComputeRoot32BitConstant(param, 0, dword);
                 }
@@ -7752,6 +7763,24 @@ fn order_after(list: &HostList, p: &HostPipeline) {
         crate::barriers::wait(list, wait);
         static FIRST: std::sync::Once = std::sync::Once::new();
         FIRST.call_once(|| tracing::info!("window cull: dispatched; its writes ordered before later work"));
+    }
+}
+
+// LarpCity #286 via LARP More Better / Frontier. A group-base parameter
+// permits successive X ranges. Other dimensions must fit one Dispatch.
+fn hf4_dispatch_groups([x, y, z]: [u32; 3], can_split: bool) -> [u32; 3] {
+    let max = crate::indirect::PART;
+    [if can_split { x } else { x.min(max) }, y.min(max), z.min(max)]
+}
+
+#[test]
+fn hf4_direct_limits_preserve_splittable_x() {
+    assert_eq!(crate::indirect::PART, 65535);
+    for split in [true, false] {
+        assert_eq!(hf4_dispatch_groups([0, 1, 65535], split), [0, 1, 65535]);
+        assert_eq!(hf4_dispatch_groups([65535; 3], split), [65535; 3]);
+        assert_eq!(hf4_dispatch_groups([u32::MAX, 65536, 99999], split),
+                   [if split { u32::MAX } else { 65535 }, 65535, 65535]);
     }
 }
 

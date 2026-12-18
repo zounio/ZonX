@@ -1,4 +1,4 @@
-# ZonX 1.3.3 by zounio
+# ZonX 1.3.4 by zounio
 
 ZonX runs an Xbox Series (GDK, x64) title natively on Windows. The game's own x64 code executes directly on the host CPU. ZonX supplies the console's system APIs and translates its D3D12.X graphics to standard D3D12, all in Rust. You provide your own copy of the game.
 

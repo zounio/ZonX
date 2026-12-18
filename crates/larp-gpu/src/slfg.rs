@@ -676,12 +676,12 @@ fn index(frame: u64) -> u32 {
 // marker kinds: SL's PCL markers are NVAPI's).
 
 /// `slReflexSetOptions`: 0 off, 1 low latency, 2 with boost. The SL result.
-pub(crate) fn reflex_set(mode: u32) -> i32 {
+pub(crate) fn reflex_set(mode: u32, limit: u32) -> i32 {
     let Some(set) = FUNCTIONS.get().and_then(|f| f.reflex_set_options) else { return -1 };
     let options = abi::ReflexOptions {
         base: abi::BaseStructure::new(abi::REFLEX_OPTIONS, 1),
         mode,
-        frame_limit_us: 0,
+        frame_limit_us: limit,
         use_markers_to_optimize: false,
         virtual_key: 0,
         id_thread: 0,

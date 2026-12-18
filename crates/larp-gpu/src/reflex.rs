@@ -153,7 +153,7 @@ pub fn set(mode: Mode) {
 /// For the settings menu: how the mode stands now.
 pub fn status() -> String {
     let wanted = wanted_now();
-    if GIVEN.load(Relaxed) != wanted {
+    if GIVEN.load(Relaxed) != wanted || LAST_LIMIT.load(Relaxed) != requested_limit() {
         return larp_core::i18n::text("status.reflex_next_frame").to_owned();
     }
     match API.get() {
@@ -169,6 +169,26 @@ pub fn status() -> String {
 /// to the driver first.
 /// The mode asked for; at least on while Streamline generates frames,
 /// which needs Reflex.
+static LAST_LIMIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn limit_us(rate: u32) -> u32 {
+    if (10..=500).contains(&rate) { (1_000_000 + rate / 2) / rate } else { 0 }
+}
+
+#[test]
+fn reflex_matches_base_fps() {
+    assert_eq!(limit_us(40), 25000);
+    assert_eq!(limit_us(60), 16667);
+    assert_eq!(limit_us(0), 0);
+}
+
+fn requested_limit() -> u32 {
+    static ENABLE: OnceLock<bool> = OnceLock::new();
+    if *ENABLE.get_or_init(|| std::env::var("LARP_REFLEX_LIMIT").as_deref() == Ok("1")) {
+        limit_us(crate::frame::SETTING_RATE.load(Relaxed))
+    } else { 0 }
+}
+
 fn wanted_now() -> u8 {
     let wanted = WANTED.load(Relaxed);
     if wanted == Mode::Off as u8 && crate::slfg::live() && crate::dlssfg::asked_count() != 0 { Mode::On as u8 } else { wanted }
@@ -187,7 +207,8 @@ fn api() -> Option<&'static Api> {
 fn give(wanted: u8) {
     static GIVING: Mutex<()> = Mutex::new(());
     let _one = GIVING.lock().unwrap_or_else(PoisonError::into_inner);
-    if GIVEN.load(Relaxed) == wanted {
+    let limit = requested_limit();
+    if GIVEN.load(Relaxed) == wanted && LAST_LIMIT.load(Relaxed) == limit {
         return;
     }
     let on = wanted != Mode::Off as u8;
@@ -207,7 +228,7 @@ fn give(wanted: u8) {
                 version: version::<SleepMode>(),
                 low_latency: u8::from(on),
                 boost: u8::from(boost),
-                minimum_interval_us: 0,
+                minimum_interval_us: if on { limit } else { 0 },
                 use_markers: 1,
                 use_min_queue_time: 0,
                 reserved: [0; 30],
@@ -216,7 +237,7 @@ fn give(wanted: u8) {
             // names. The mode is the device's: a swap chain made later
             // takes it.
             let status = if api.streamline {
-                crate::slfg::reflex_set(u32::from(on) + u32::from(boost))
+                crate::slfg::reflex_set(u32::from(on) + u32::from(boost), mode.minimum_interval_us)
             } else {
                 unsafe { (api.set_sleep_mode)(api.device as *mut c_void, &mut mode) }
             };
@@ -236,6 +257,7 @@ fn give(wanted: u8) {
         }
     };
     ACTIVE.store(active, Relaxed);
+    LAST_LIMIT.store(limit, Relaxed);
     GIVEN.store(wanted, Relaxed);
 }
 

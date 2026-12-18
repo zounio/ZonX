@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 sealed partial class ZonXForm {
     const int EditorOffset=106;
-    int H { get {return new[]{592,828,828,828,748,828}[page];} }
+    int H { get {return page==0?592:828;} }
     void FitPage(){
         var area=IsHandleCreated?Screen.FromControl(this).WorkingArea:Screen.FromPoint(Cursor.Position).WorkingArea;
         double scale=Math.Min(1,Math.Min(area.Width/940.0,area.Height/828.0));
@@ -136,9 +136,9 @@ sealed partial class ZonXForm {
         }
         LabelAt(g,shader.Index==0?"Choose a mode now or decide on first launch.":"Next launch uses "+shader.Value+" and the "+(shader.Index==1?"cache":"cache-advanced")+" folder.",29,368,874,40,15,gold,true);
         LabelAt(g,"Each mode keeps its own shader cache. You can switch back here at any time.",29,403,873,30,14,muted);
-        Box(g,line,29,456,882,1);
-        Group(g,"Population",1,2,29,478,416);
-        Group(g,"Startup",3,2,495,478,416);
+        Setting(g,1,29,447,882,56);
+        Group(g,"Population",2,2,29,527,416);
+        Group(g,"Startup",4,2,495,527,416);
     }
     void Popup(Graphics g){
         var r=areas[row];var o=Current[row];int n=o.Values.Length;
@@ -175,11 +175,14 @@ sealed partial class ZonXForm {
         if(page==0){
             Group(g,"Gameplay",0,3,29,225,416,60);Group(g,"Startup",3,2,495,225,416,60);
         }else if(page==1){
-            Group(g,"Display",0,4,29,204,413,49);Group(g,"Picture",4,3,29,472,413,49);
-            Group(g,"Upscaling",7,3,498,204,413,42);
-            Group(g,"Frame generation",10,2,498,380,413,42);
-            Group(g,"Hardware",12,3,498,514,413,42);
-            LabelAt(g,"Your console profile sets the VRAM limit automatically.",29,660,414,35,13,muted);
+            Group(g,"Display",0,4,29,199,413,39);
+            Group(g,"Picture",4,3,29,402,413,39);
+            Setting(g,15,29,563,413,39);Setting(g,16,29,602,413,39);
+            Setting(g,18,29,648,413,44);
+            Group(g,"Upscaling",7,3,498,199,413,39);
+            Group(g,"Frame generation",10,2,498,363,413,39);
+            Setting(g,17,498,485,413,39);
+            Group(g,"Hardware",12,3,498,527,413,39);
         }else if(page==2){
             Button(g,84,"‹   Button map",29,201,138,35);
             Group(g,"Input",0,4,29,251,413);Group(g,"DualSense",4,5,498,251,413);
@@ -329,13 +332,16 @@ sealed partial class ZonXForm {
     }
     void SelectOption(int index){
         var o=Current[row];open=false;
+        if(o.Key=="PROFILE_ACTION"){GraphicsProfile(index);Hover(-1);Invalidate();return;}
+        if(o.Key=="REFLEX_LIMIT"&&index==1&&Get("REFLEX").Index<2)Get("REFLEX").Index=Get("REFLEX").Saved=2;
+        if(o.Key=="REFLEX"&&index<2)Get("REFLEX_LIMIT").Index=Get("REFLEX_LIMIT").Saved=0;
         if(page==QualityPage){SaveQuality(o,index);Hover(-1);Invalidate();return;}
-        if(o.Key=="SHADER"&&!SaveShader(index)){Invalidate();return;}
+        if(o.InOptions&&!SaveOption(o,index)){Invalidate();return;}
         o.Saved=o.Index=index;
         if(o.Key=="PERF_OVERLAY"&&index>=2)compact=index==2;
         if(o.Key=="GRAPH_MINI"||o.Key=="PANEL_SMALL_DETAIL")compact=true;
         if(page==3&&perfTab>=3&&o.Key!="GRAPH_OUTPUT"&&o.Key!="GRAPH_LOWS")compact=false;
-        if(o.Key!="SHADER")SavePreferences();
+        if(!o.InOptions)SavePreferences();
         Hover(-1);Invalidate();
     }
     void Change(int step){

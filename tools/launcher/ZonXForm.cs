@@ -17,6 +17,7 @@ sealed partial class ZonXForm : Form
     {
         public string Name, Key, Help, Sample, Group, Section, Alias, Custom;
         public string[] Values, Tokens;
+        public bool InOptions {get{return Key=="SHADER"||Key=="AMD_GEN";}}
         public bool IsSwitch {get{return Tokens.Length==2&&Tokens[0]=="On"&&Tokens[1]=="Off";}}
         public int Saved;
         public int Index, Initial;
@@ -31,7 +32,7 @@ sealed partial class ZonXForm : Form
     readonly string[] pages={"Play","Graphics","Controller","Performance","Advanced","Advanced Graphics"};
     readonly Option[][] options={
         new[]{
-            new Option("Resolution","RESOLUTION","Default|1280x720|1664x936|1920x1080|2560x1080|2560x1440|3440x1440|3840x1080|3840x1200|3840x1600|3840x2160|5120x1440","Choose the resolution sent to your monitor."),
+            new Option("Resolution","RESOLUTION","Default|1280x720|1664x936|1920x1080|2560x1080|2560x1440|2560x1600|3440x1440|3840x1080|3840x1200|3840x1600|3840x2160|5120x1440","Choose the resolution sent to your monitor."),
             new Option("Base FPS limit","FRAME_RATE","30|40|60|120|240","Limits the frames the game renders each second. Frame generation can increase the displayed FPS."),
             new Option("Input method","CONTROLS","Automatic|Mouse & keyboard|Xbox controller|PlayStation controller|Gamepad (auto icons)","Choose gameplay controls and button icons. Mouse and keyboard always work in F10."),
             new Option("Prewarm shaders","NoPrewarm","Prewarm before play|Skip prewarm","Prepare shaders and pipelines before starting for smoother gameplay."),
@@ -39,7 +40,7 @@ sealed partial class ZonXForm : Form
         },
         new[]{
             new Option("Window mode","DISPLAY_MODE","Default|Borderless|Windowed",""),
-            new Option("Resolution","RESOLUTION","Default|1280x720|1664x936|1920x1080|2560x1080|2560x1440|3440x1440|3840x1080|3840x1200|3840x1600|3840x2160|5120x1440","Choose the resolution sent to your monitor."),
+            new Option("Resolution","RESOLUTION","Default|1280x720|1664x936|1920x1080|2560x1080|2560x1440|2560x1600|3440x1440|3840x1080|3840x1200|3840x1600|3840x2160|5120x1440","Choose the resolution sent to your monitor."),
             new Option("Sync interval","SYNC_INTERVAL","Default|1|2|3|4",""),
             new Option("HDR10 output","HDR","Default|On|Off","Enable HDR10 on a compatible display."),
             new Option("Gamma","GAMMA","Default|0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30",""),
@@ -52,7 +53,11 @@ sealed partial class ZonXForm : Form
             new Option("Frame generation method","FRAME_GENERATOR","Default|DLSS|FSR|XeSS|MVFG|Ditto","FSR and DittoSR support 2x. MVFG supports up to 6x. XeSS needs a restart. Available modes depend on hardware and installed libraries."),
             new Option("Console profile","SeriesS","Series X|Series S","Choose the console profile."),
             new Option("AMD Anti-Lag 2","ANTILAG2","On|Off","Reduce input latency on supported hardware."),
-            new Option("NVIDIA Reflex","REFLEX","Default|Off|On|Boost","Reduce latency on supported NVIDIA cards. Boost keeps clocks high.")
+            new Option("NVIDIA Reflex","REFLEX","Default|Off|On|Boost","Reduce latency on supported NVIDIA cards. Boost keeps clocks high."),
+            new Option("Supersampling","SUPERSAMPLE","Off|1.78x|2.25x|4x","Render above the selected output size and downsample. Higher settings use more GPU time and memory. Choose a resolution first."),
+            new Option("DLSS model","DLSS_PRESET","M|K|L","Choose the NVIDIA DLSS preset for the next launch. M is the default."),
+            new Option("Reflex frame limiter","REFLEX_LIMIT","Off|On","Pace frames at the base FPS limit on NVIDIA. Enabling this also turns on Reflex."),
+            new Option("Graphics profiles","PROFILE_ACTION","Select slot|Save 1|Save 2|Save 3|Load 1|Load 2|Load 3","Save or load this page and the base FPS limit. Advanced Graphics and control bindings stay unchanged.")
         },
         new[]{
             new Option("Input method","CONTROLS","Automatic|Mouse & keyboard|Xbox controller|PlayStation controller|Gamepad (auto icons)","Choose gameplay controls and button icons. Mouse and keyboard always work in F10."),
@@ -111,6 +116,8 @@ sealed partial class ZonXForm : Form
         },
         new[]{
             new Option("Shader math","SHADER","Ask on launch|Normal|Advanced",""),
+            new Option("AMD RDNA generation","AMD_GEN","auto|rdna2|rdna3|rdna4",
+                "Auto detects your GPU. RX 6000 uses RDNA 2, RX 7000 uses RDNA 3 and RX 9000 uses RDNA 4. Choose Auto to undo an override."),
             new Option("Crowd density","CROWD_DENSITY","Default|0%|25%|50%|75%|100%|125%|150%","Adjust pedestrian density. Higher values can increase CPU load."),
             new Option("Traffic density","TRAFFIC_DENSITY","Default|0%|25%|50%|75%|100%|125%|150%","Adjust vehicle density relative to the game's normal traffic."),
             new Option("Prewarm shaders","NoPrewarm","Prewarm before play|Skip prewarm","Prepare shaders and pipelines before starting for smoother gameplay."),
@@ -156,6 +163,7 @@ sealed partial class ZonXForm : Form
     }
     string DisplayValue(Option o,int i){
         if(o.Group!=null)return o.Values[i];
+        if(o.Key=="AMD_GEN")return new[]{"Auto · Detect GPU","RDNA 2 · RX 6000","RDNA 3 · RX 7000","RDNA 4 · RX 9000"}[i];
         if(o.Tokens[i]=="Default"){
             string value;
             if(!inherited.TryGetValue(o.Key,out value))return "Automatic";
@@ -288,8 +296,40 @@ sealed partial class ZonXForm : Form
     readonly List<string> retained=new List<string>();
     string PreferencesPath {get{return Path.Combine(here,"launcher.ini");}}
     string saveError="";
+    void GraphicsProfile(int action){
+        if(action<1||action>6)return;
+        var slot=(action-1)%3+1;
+        string folder=Path.Combine(here,"profiles");
+        string path=Path.Combine(folder,"graphics-"+slot+".ini");
+        var entries=options[1].Where(o=>o.Key!="PROFILE_ACTION").Concat(new[]{Get("FRAME_RATE")}).ToArray();
+        try {
+            if(action<=3){
+                Directory.CreateDirectory(folder);
+                var temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+                File.WriteAllLines(temp,entries.Select(o=>o.Key+"="+o.Tokens[o.Index]),new UTF8Encoding(false));
+                if(File.Exists(path))File.Replace(temp,path,path+".bak");else File.Move(temp,path);
+            }else{
+                if(!File.Exists(path)){saveError="Graphics slot "+slot+" is empty.";return;}
+                var choices=new Dictionary<Option,int>();
+                foreach(string line in File.ReadAllLines(path)){
+                    var pair=line.Split('=');
+                    var o=entries.FirstOrDefault(e=>e.Key==pair[0]);
+                    if(pair.Length!=2||o==null)throw new FormatException("Unexpected profile entry.");
+                    int i=Array.IndexOf(o.Tokens,pair[1]);
+                    if(i<0)throw new FormatException("Invalid "+o.Name+" value.");
+                    choices.Add(o,i);
+                }
+                if(choices.Count!=entries.Length)throw new FormatException("Incomplete profile.");
+                foreach(var choice in choices)choice.Key.Index=choice.Key.Saved=choice.Value;
+                SavePreferences();
+                if(saveError!="")return;
+            }
+            saveError="";
+            Get("PROFILE_ACTION").Values[0]=(action<=3?"Saved ":"Loaded ")+slot;
+        }catch(Exception ex){saveError="Graphics profile failed. "+ex.Message;}
+    }
     void LoadPreferences(){
-        var byKey=All.Where(o=>o.Key!="SHADER").ToDictionary(o=>o.Key,StringComparer.OrdinalIgnoreCase);
+        var byKey=All.Where(o=>!o.InOptions).ToDictionary(o=>o.Key,StringComparer.OrdinalIgnoreCase);
         foreach(var o in byKey.Values)o.Initial=o.Saved=o.Index;
         if(!File.Exists(PreferencesPath))return;
         try{
@@ -305,7 +345,7 @@ sealed partial class ZonXForm : Form
     void SavePreferences(){
         string path=PreferencesPath,temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         try{
-            var lines=All.Where(o=>o.Key!="SHADER" && o.Saved!=o.Initial)
+            var lines=All.Where(o=>!o.InOptions && o.Saved!=o.Initial)
                 .Select(o=>o.Key+"="+o.Tokens[o.Saved]).Concat(retained);
             File.WriteAllLines(temp,lines,new UTF8Encoding(false));
             if(File.Exists(path))File.Replace(temp,path,path+".bak");
@@ -318,19 +358,30 @@ sealed partial class ZonXForm : Form
     }
     static readonly string[] scales={"","1","0.77","0.75","0.6666666666666666","0.58","0.5","0.3333333333333333"};
     string ShaderPath {get{return Path.Combine(here,"options.ini");}}
-    static readonly Regex ShaderLine=new Regex(@"(?im)^([ \t]*shader_math[ \t]*=[ \t]*)(normal|advanced|ask)\b");
-    bool SaveShader(int index){
+    static readonly Regex ShaderLine=OptionLine("shader_math"), GenerationLine=OptionLine("amd_generation");
+    static Regex OptionLine(string key){
+        return new Regex(@"(?im)^([ \t]*"+key+@"[ \t]*=[ \t]*)([^;#\r\n]*?)(?=[ \t]*(?:[;#]|\r?$))");
+    }
+    static readonly string[] shaderTokens={"ask","normal","advanced"};
+    bool SaveOption(Option option,int index){
         string temp=ShaderPath+"."+Guid.NewGuid().ToString("N")+".tmp";
         try{
-            string value=new[]{"ask","normal","advanced"}[index];
-            string ini=File.ReadAllText(ShaderPath);
-            if(ShaderLine.Matches(ini).Count>1)throw new IOException("Multiple shader_math entries in options.ini.");
-            string updated=ShaderLine.IsMatch(ini)?ShaderLine.Replace(ini,m=>m.Groups[1].Value+value):
-                ini+Environment.NewLine+"shader_math = "+value+Environment.NewLine;
+            bool shader=option.Key=="SHADER";
+            string key=shader?"shader_math":"amd_generation";
+            string value=shader?shaderTokens[index]:option.Tokens[index];
+            Regex line=shader?ShaderLine:GenerationLine;
+            bool exists=File.Exists(ShaderPath);
+            string ini=exists?File.ReadAllText(ShaderPath):"";
+            if(line.Matches(ini).Count>1)throw new IOException("Multiple "+key+" entries in options.ini.");
+            string nl=ini.Contains("\n")&&!ini.Contains("\r\n")?"\n":Environment.NewLine;
+            string updated=line.IsMatch(ini)?line.Replace(ini,m=>m.Groups[1].Value+value):
+                ini+(ini.Length==0||ini.EndsWith("\n")?"":nl)+key+" = "+value+nl;
             File.WriteAllText(temp,updated,new UTF8Encoding(false));
-            File.Replace(temp,ShaderPath,null);saveError="";return true;
+            if(exists)File.Replace(temp,ShaderPath,null);
+            else File.Move(temp,ShaderPath);
+            saveError="";return true;
         }catch(Exception ex){
-            saveError="Shader mode unchanged. "+ex.Message;
+            saveError=option.Name+" unchanged. "+ex.Message;
             try{File.Delete(temp);}catch(IOException){}catch(UnauthorizedAccessException){}
             return false;
         }
@@ -347,7 +398,7 @@ sealed partial class ZonXForm : Form
         BackColor=dark; DoubleBuffered=true; KeyPreview=true;
         IdentifyDisplay();
         FitPage();
-        options[1][1]=Get("RESOLUTION"); options[2][0]=Get("CONTROLS"); options[4][3]=Get("NoPrewarm");
+        options[1][1]=Get("RESOLUTION"); options[2][0]=Get("CONTROLS"); options[4][4]=Get("NoPrewarm");
         Get("FRAME_RATE").Index=2;
         foreach(var pair in new Dictionary<string,string>{
             {"ANTILAG2","Off"},{"REFLEX","Off"},{"MOTION_BLUR","Off"},{"SHARPENING","0"},
@@ -359,7 +410,12 @@ sealed partial class ZonXForm : Form
         if(File.Exists(ShaderPath)){
             string ini=File.ReadAllText(ShaderPath);
             var shader=ShaderLine.Match(ini);
-            if(shader.Success)Get("SHADER").Index=Array.IndexOf(new[]{"ask","normal","advanced"},shader.Groups[2].Value.ToLowerInvariant());
+            if(shader.Success)Get("SHADER").Index=Math.Max(0,Array.IndexOf(shaderTokens,shader.Groups[2].Value.ToLowerInvariant()));
+            var generation=GenerationLine.Match(ini);
+            if(generation.Success){
+                var amd=Get("AMD_GEN");
+                amd.Index=Math.Max(0,Array.IndexOf(amd.Tokens,generation.Groups[2].Value.ToLowerInvariant()));
+            }
             var rate=Regex.Match(ini,@"(?im)^\s*frame_rate\s*=\s*(\d+)");
             if(rate.Success)Get("FRAME_RATE").Index=Math.Max(0,Array.IndexOf(Get("FRAME_RATE").Tokens,rate.Groups[1].Value));
         }
@@ -435,18 +491,17 @@ sealed partial class ZonXForm : Form
         int mode=Get("CONTROLS").Index;
         env["ZONX_UI_CONTROLS"]=new[]{"auto","mnk","pad","pad","pad"}[mode];
         env["ZONX_UI_PROMPTS"]=new[]{"auto","keys","xbox","playstation","auto"}[mode];
-        env["ZONX_UI_AMD_GEN"]="auto";
         env["ZONX_UI_STREAM_BUDGET"]="title";
         foreach(var o in All){
             string v=o.Tokens[o.Index].ToLowerInvariant();
             if(v=="default")continue;
             switch(o.Key){
-                case "CONTROLS":case "SHADER":case "SeriesS":case "Intro":case "NoPrewarm":continue;
+                case "PROFILE_ACTION":case "CONTROLS":case "SHADER":case "SeriesS":case "Intro":case "NoPrewarm":continue;
                 case "PROMPTS":if(o.Index==0)continue;if(o.Index==1){env.Remove("ZONX_UI_PROMPTS");continue;}break;
                 case "UPSCALER_SCALE":v=scales[o.Index];break;
                 case "PANEL_CORNER":v=v.Replace(' ','-');break;
                 case "PERF_OVERLAY":if(o.Index==0)continue;v=new[]{"","0","mini","medium"}[o.Index];break;
-                case "DS_TRIGGERS":case "MOUSE_INVERT_Y":case "DS_HAPTICS":v=v=="on"?"1":"0";break;
+                case "REFLEX_LIMIT":case "DS_TRIGGERS":case "MOUSE_INVERT_Y":case "DS_HAPTICS":v=v=="on"?"1":"0";break;
                 default:if(o.IsSwitch)v=o.Index==0?"1":"0";break;
             }
             env["ZONX_UI_"+o.Key]=v;

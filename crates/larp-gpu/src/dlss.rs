@@ -1090,6 +1090,7 @@ struct Feature {
     preset: u32,
     /// Force NGX `Reset = 1` on the first evaluation after adopting from cache.
     reset_next: AtomicBool,
+    last_frame: std::sync::atomic::AtomicU64,
 }
 
 /// 1-slot reusable DLSS feature cache across title frame resets (`ffxDestroyContext`
@@ -1577,6 +1578,7 @@ fn make_feature(
         ngx_flags: flags,
         preset: ngx.preset,
         reset_next: AtomicBool::new(false),
+        last_frame: std::sync::atomic::AtomicU64::new(0),
     })
 }
 
@@ -1813,7 +1815,9 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             }
             return;
         };
-        let reset = reset || feature.reset_next.swap(false, Relaxed);
+        let now = crate::host::now_ms();
+        let previous = feature.last_frame.swap(now, Relaxed);
+        let reset = feature.reset_next.swap(false, Relaxed) || reset || history_expired(now, previous);
         crate::cardzones::own(list, "layer: upscaler (DLSS)");
         let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
         crate::cardzones::own(list, CARD_UPSCALING);
@@ -2003,4 +2007,17 @@ pub(crate) fn report(frames: f64) {
         RELEASED.load(Relaxed),
         FORCED.load(Relaxed),
     );
+}
+
+
+pub(crate) fn history_expired(now: u64, previous: u64) -> bool {
+    previous != 0 && now.saturating_sub(previous) > 1000
+}
+
+#[test]
+fn pause_resets_only_stale_history() {
+    assert!(!history_expired(1200, 0));
+    assert!(!history_expired(1200, 200));
+    assert!(history_expired(1201, 200));
+    assert!(!history_expired(200, 201));
 }

@@ -82,6 +82,7 @@ pub(crate) fn build() -> &'static [u8; 32] {
         hash.update(&[
             u8::from(larp_shader::emit::host_uses_wave32()),
             u8::from(larp_shader::emit::host_is_amd()),
+            u8::from(larp_shader::emit::rdna2_compute()), u8::from(larp_shader::emit::host_is_amd()),
             u8::from(larp_shader::emit::bvh_fences_enabled()),
             // merge: the fork's `heap_first_lane()` is upstream's final
             // `heap_first_lane_enabled()` (same LARP_HEAP_FIRST_LANE switch).

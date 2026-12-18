@@ -1,6 +1,6 @@
-# ZonX 1.3.3 launcher
+# ZonX 1.3.4 launcher
 
-Open **Launch ZonX.exe**. The C# sources in this folder build the six-tab launcher shipped in the package. Graphics includes frame generation. Performance contains the F9 overlay editor. Advanced Graphics and F10 > Quality use the same 94 options in `data/7952987A/settings.ini`. Both keep `settings.before-advanced.ini` and `settings.ini.bak` next to the file.
+Open **Launch ZonX.exe**. The C# sources in this folder build the six-tab launcher shipped in the package. Graphics includes frame generation. Performance contains the F9 overlay editor. Advanced Graphics and F10 > Quality use the same 95 options in `data/7952987A/settings.ini`. Both keep `settings.before-advanced.ini` and `settings.ini.bak` next to the file.
 
 Use the Advanced tab to select shader math at any time before starting the game. A clean install prompts on first launch if no mode is selected. Normal and Advanced have separate caches.
 

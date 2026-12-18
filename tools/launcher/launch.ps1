@@ -1,4 +1,4 @@
-# Starts the game with the program in this folder, in its window, and waits for it to end. Started by
+﻿# Starts the game with the program in this folder, in its window, and waits for it to end. Started by
 # series-x.cmd (the game sees an Xbox Series X) and series-s.cmd (which passes -SeriesS); both hand on
 # -Intro, which keeps the game's intro video.
 #
@@ -53,7 +53,7 @@ if ($opt['upscaler_scale'] -ne 'default' -and $opt['upscaler_scale'] -notmatch '
 }
 
 # Retain only explicit boolean opt-outs for the 1.3.3 changes.
-$optOut = @('LARP_SUBMIT_AHEAD','LARP_FOLD_SENDS','LARP_COALESCE_SENDS','LARP_ASYNC_RESIDENT',
+$optOut = @('LARP_CARD_POOL','LARP_EVICT_BUDGET','LARP_SUBMIT_AHEAD','LARP_FOLD_SENDS','LARP_COALESCE_SENDS','LARP_ASYNC_RESIDENT',
             'LARP_AMD_PLAIN_BRANCHES','LARP_AMD_SKIP_LENS_PREPASS','LARP_GI_REFLECT_FIX','LARP_CULL_FIRST')
 Get-ChildItem env:LARP_* | ForEach-Object {
     if ($_.Name -in $optOut -and $_.Value.Trim() -in '0','off','false','no') { Set-Item "env:$($_.Name)" '0' }
@@ -151,7 +151,6 @@ if ($CpuSample) {
 }
 # Optional A/B switches (off by default unless noted):
 $env:LARP_FEED_DIRECT = '1'       # #1931 direct-write fed heap over GPU_UPLOAD (needs SAM/ReBAR; falls back to copies without)
-$env:LARP_UNIFORM_LOADS = '1'       # #1001 AMD scalar compute loads (shader-cache change)
 # $env:LARP_RESIDENCY_PRIORITY = '0'# #1450 WDDM residency priorities (on by default; Low sysmem tier omitted)
 # $env:LARP_FG_CAR_FIX = '0'        # #1784 FSR 4.0.2 FG car disocclusion fix (on by default; also _CAR_SHADOW, _EDGE_FIX)
 # $env:LARP_MFG_UNLOCKER = '1'
@@ -166,6 +165,7 @@ $env:LARP_F16_NATIVE = 'hw-rne'      # RC 6: native SM 6.2 fptrunc + exact RNE f
 # and LARP_CASTABLE_FORMATS is for RDNA 4 (RX 9000) only.
 $gpuNames = try { (Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object Name) -join '; ' } catch { '' }
 $rdna2 = $gpuNames -match 'RX 6\d{3}'
+$rx6000 = $rdna2
 $rdna4 = $gpuNames -match 'RX 9\d{3}'
 $generation = $opt['amd_generation']
 if ($env:ZONX_UI_TOKEN -cmatch '^[0-9a-f]{32}$' -and $env:ZONX_UI_AMD_GEN) {
@@ -178,6 +178,18 @@ if ($generation -ne 'auto') {
     $rdna4 = $generation -eq 'rdna4'
 }
 if (-not $rdna2) { $env:LARP_KILLS_GO_ON = 'all' }  # PR #3535: no dark stair-stepped outlines above tree canopies (#3027; shader-cache change)
+# HF4 keeps the runtime's RX 6000 protection when a newer profile is selected.
+# The runtime protects the two sensitive compute programs. Keep the pixel heap
+# workaround and the compiler guard. Use the same settings for prewarm and play.
+$rdna2Compiler = $rx6000 -or $rdna2
+if ($rdna2Compiler) {
+    $env:LARP_UNIFORM_LOADS = '1'
+    $env:LARP_PRELOAD_THREADS = '1'
+    $compilerNote = 'ZonX 1.3.4 | targeted shader protection | 1 pipeline worker'
+    Write-Host $compilerNote
+} else {
+    $env:LARP_UNIFORM_LOADS = '1'
+}
 $env:LARP_FEED_MERGE = '1'          # fed-heap uploads planned as disjoint spans before copy-queue submission
 $env:LARP_BCPACK_AVX2 = '1'         # AVX2 texture-decoder arithmetic
 $env:LARP_DSTORAGE_WORKERS = '8'    # 8 workers (down from 12) to reduce contention with the 8 recording threads
@@ -190,7 +202,7 @@ $env:LARP_VIEW_FINISH_GUARD = '1'   # fixes an endless view-finish probe that en
 # (2560x1440 -> render 1920x1088). Does nothing when options.ini's upscaler_scale or a resolution is set.
 $env:LARP_MATCH_MONITOR = '1'
 $env:LARP_DSTORAGE_IO = 'handles'   # a file handle per DirectStorage worker: reads side by side on NVMe (was only set for -CpuSample)
-$env:LARP_COPY_SLAB = '1'           # buffer copies placed in 64 MiB heaps: no 30-190 ms hitches from committed-buffer creation on AMD
+$env:LARP_COPY_SLAB = '1'           # use reusable 4 MiB copy heaps
 $env:LARP_KEEP_WORLD_LOAD = '1'     # keep the pipelines made during the world load (no ~1.6 s frame at world entry)
 $env:LARP_EVEN_PACING = '1'         # no catch-up frames after a slow one (frame generation shows those as judder)
 $env:LARP_AUDIO_LOCK = '1'          # APU heap pages kept resident (no audio misses after long sessions; 32 GB RAM)
@@ -295,6 +307,7 @@ function Invoke-LarpPrewarm {
         Remove-Item -LiteralPath "$prewarmLog.err" -Force
     }
     if (Test-Path -LiteralPath $prewarmLog) {
+        if ($rdna2Compiler) { Add-Content -LiteralPath $prewarmLog -Value $compilerNote }
         Get-Content -LiteralPath $prewarmLog |
             Where-Object { $_ -match '^(shaders|pipelines)\s' } |
             ForEach-Object { Write-Host $_ }
@@ -338,7 +351,7 @@ $args_ += '--'
 if (-not $Intro) { $args_ += '-skipToIIS' }
 Write-Host ''
 Write-Host '  ==============================================' -ForegroundColor Magenta
-Write-Host '     ZonX 1.3.3' -ForegroundColor Cyan
+Write-Host '     ZonX 1.3.4' -ForegroundColor Cyan
 Write-Host '  ==============================================' -ForegroundColor Magenta
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, stream budget $($opt['stream_budget'])"
@@ -350,7 +363,7 @@ $null = $p.Handle
 Set-ZonXStatus 'running'
 $p.WaitForExit()
 Get-Content "$log.err" | Add-Content $log
+if ($rdna2Compiler) { Add-Content -LiteralPath $log -Value $compilerNote }
 Remove-Item -LiteralPath "$log.err"
 Write-Host "exit $($p.ExitCode)"
 exit $p.ExitCode
-

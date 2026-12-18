@@ -3292,6 +3292,9 @@ fn warm_fingerprint() -> String {
     h.update(larp_shader::SOURCES.as_bytes());
     h.update(env!("CARGO_PKG_VERSION").as_bytes());
     h.update(&[u8::from(amd_host())]);
+    if larp_shader::emit::rdna2_compute() {
+        h.update(b"rdna2-compute");
+    }
     h.update(&driver_version().to_le_bytes());
     h.finalize().to_hex()[..16].to_owned()
 }
@@ -3432,6 +3435,8 @@ thread_local! {
     static WORKER_SLOT: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
     /// Whether this thread is inside the compile of a pipeline.
     static COMPILING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    // Computed outside the exception handler, while the active job is registered.
+    static RDNA2_COMPUTE_JOB: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A worker's compile of `p`: noted for the guard while it lasts.
@@ -3447,6 +3452,7 @@ impl Compile {
                 jobs.resize(MAX_SLOTS, None);
             }
             jobs[slot] = Some(p.clone());
+            RDNA2_COMPUTE_JOB.set(larp_shader::emit::rdna2_compute() && p.computes());
             COMPILING.set(true);
         }
         Compile { slot }
@@ -3456,6 +3462,7 @@ impl Compile {
 impl Drop for Compile {
     fn drop(&mut self) {
         if COMPILING.replace(false) && self.slot < MAX_SLOTS {
+            RDNA2_COMPUTE_JOB.set(false);
             let mut jobs = ACTIVE_JOBS.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(job) = jobs.get_mut(self.slot) {
                 *job = None;
@@ -3536,8 +3543,25 @@ fn amdxc_range() -> Option<(u64, u64)> {
     }
 }
 
-/// The handler: a worker inside a compile read or wrote one of the first
-/// pages, at an instruction of `amdxc64.dll`. See [`guard_start`].
+// The RX 6600 and 6800 faults are the same write on two AMD driver builds.
+// Keep the legacy low-page guard and admit only this additional compute signature.
+fn guarded_access(access: usize, address: usize, rdna2_compute_job: bool) -> bool {
+    address < 0x10000 || (rdna2_compute_job && access == 1 && address == 0x2000_000c)
+}
+
+#[test]
+fn rdna2_compute_guard_rejects_unrelated_faults() {
+    assert!(guarded_access(1, 0x2000_000c, true));
+    assert!(!guarded_access(0, 0x2000_000c, true));
+    assert!(!guarded_access(8, 0x2000_000c, true));
+    assert!(!guarded_access(1, 0x2000_000c, false));
+    assert!(!guarded_access(1, 0x2000_0010, true));
+    assert!(!guarded_access(1, 0x10000, true));
+    assert!(guarded_access(0, 8, false));
+    assert!(guarded_access(1, 0xffff, true));
+}
+
+/// Only AMD compiler instructions on registered compilation workers qualify.
 unsafe extern "system" fn compiler_crashed(
     info: *mut windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS,
 ) -> i32 {
@@ -3549,7 +3573,11 @@ unsafe extern "system" fn compiler_crashed(
         let record = &*(*info).ExceptionRecord;
         if record.ExceptionCode != EXCEPTION_ACCESS_VIOLATION as NTSTATUS
             || record.NumberParameters < 2
-            || record.ExceptionInformation[1] >= 0x10000
+            || !guarded_access(
+                record.ExceptionInformation[0],
+                record.ExceptionInformation[1],
+                RDNA2_COMPUTE_JOB.try_with(|c| c.get()).unwrap_or(false),
+            )
         {
             return EXCEPTION_CONTINUE_SEARCH;
         }

@@ -14,7 +14,7 @@ function Set-ZonXOptions {
     if (!$env:ZONX_UI_DS_TRIGGERS) { $env:LARP_DS_TRIGGERS = $null }
     if (!$env:ZONX_UI_PROMPTS) { $env:LARP_PROMPTS = $null }
     $allowed = @{
-        RESOLUTION = '1280x720','1664x936','1920x1080','2560x1080','2560x1440','3440x1440','3840x1080','3840x1200','3840x1600','3840x2160','5120x1440'
+        RESOLUTION = '1280x720','1664x936','1920x1080','2560x1080','2560x1440','2560x1600','3440x1440','3840x1080','3840x1200','3840x1600','3840x2160','5120x1440'
         UPSCALER = 'dlss','fsr','xess','dittosr','off'
         UPSCALER_SCALE = '1','0.77','0.75','0.6666666666666666','0.58','0.5','0.3333333333333333'
         SHARPENING = '0','0.1','0.2','0.3','0.4','0.5','0.6','0.7','0.8','0.9','1'
@@ -22,6 +22,9 @@ function Set-ZonXOptions {
         EXPOSURE = '-2.0','-1.5','-1.0','-0.5','0.0','0.5','1.0','1.5','2.0'
         FRAME_GENERATION = 'off','2x','3x','4x','5x','6x'
         FRAME_GENERATOR = 'dlss','fsr','xess','mvfg','ditto'
+        SUPERSAMPLE = 'off','1.78x','2.25x','4x'
+        DLSS_PRESET = 'k','l','m'
+        REFLEX_LIMIT = '0','1'
         REFLEX = 'off','on','boost'
         DISPLAY_MODE = 'windowed','borderless'
         SYNC_INTERVAL = '1','2','3','4'

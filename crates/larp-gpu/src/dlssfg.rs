@@ -2916,11 +2916,19 @@ pub(crate) fn present(
         }
         return false;
     }
-    GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
+    // On a cut the generator may leave the old image in its output.
+    // The AMD proxy returns above and schedules its own presents.
+    if !reset {
+        GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
+    }
     drop(presenting);
     let _chain = held(&PRESENT_CHAIN);
     let mut p_lock = held(&PRESENTING);
     let sc = p_lock.as_mut().and_then(|p| {
+        if reset {
+            p.anchor = None;
+            return p.prepare_show(host, false, Shown::Kept);
+        }
         let sc = p.prepare_show(host, false, Shown::Generated(0));
         // The steps start when the card has made that picture (`pacer`).
         p.anchor = pace_from_made().then_some((p.sent, now));
@@ -2938,7 +2946,7 @@ pub(crate) fn present(
         // cleanly with this frame's interpolated + real presents.
         #[cfg(windows)]
         crate::antilag::end_of_frame();
-        present_swap_chain(&sc, true);
+        present_swap_chain(&sc, !reset);
     }
     drop(_chain);
     WAITING.notify_one();

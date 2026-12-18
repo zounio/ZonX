@@ -1,3 +1,50 @@
+ZonX 1.3.4 | 18 December 2026 | GPL-3.0-or-later
+Changes adapted for ZonX from the following projects and contributors.
+
+Jaxe v2026.12.18.7, Jaxe contributors, #160
+AMD damage decal descriptor loads on RX 7000 and 9000.
+https://git.gtahub.st/MrEikka/jaxe/releases/tag/v2026.12.18.7
+
+Clancy 1.9.9 by ka1qux, 90b62a5
+Streaming pressure, Windows commit recovery, upscaler history and reset frame handling.
+https://github.com/ka1qux/clancy-larp/releases/tag/v1.9.9
+
+LarpCity contributors, #313 (5c25205) and #275 (b9311cb)
+Checkerboard shadow tile synchronization, shader checks and copy queue ordering.
+https://git.larpcity.xyz/larpcity/larp/commit/5c252054e45e9d2364afaf2aed231b4ecd9d0c56
+https://git.larpcity.xyz/larpcity/larp/commit/b9311cb97f6c684d47834d6b7735896a6cb650e6
+
+Larp Swizz 1.6 by swizz (8e3ea0f)
+Reflex interval, supersampling, model selection and graphics profiles adapted for ZonX.
+https://github.com/mcNapster/larp-swizz/releases/tag/v1.6
+
+SHADDER v11 by shadder6
+Independent implementation inspired by the documented copy slabs and recent mip reuse.
+https://github.com/shadder6/SHADDER/releases/tag/v11.0
+
+Thanos 6.1.0 Doomsday by Thanos Dev (02b71a8)
+Adapted card_pool.rs, empty heap eviction and residency restoration.
+https://git.gtahub.st/TheDoc/ThanosV6.0.0.-Doomsday/releases/tag/V.6.1.0
+
+ZonX 1.3.3 RDNA HF4 changes, 18 December 2026
+-------------------------------------------------
+GPL-3.0-or-later. Adapted for ZonX by zounio.
+- R1. Clancy by ka1qux b5137d1 and Jaxe PR #137 by SovietBearz0r.
+  Reuse texture handles for RDNA 2 texture size queries.
+  https://github.com/ka1qux/clancy-larp/commit/b5137d12217791c05354fcfd5b55afae3e5c202c
+  https://github.com/JaxeMaster/Jaxe/pull/137
+- R2. Jaxe PR #153 and contributors, with the two-shader selection
+  also credited to wizard369op/wizardslop. Per-lane heap indices and
+  loads for projected decals and indirect lighting.
+  https://github.com/JaxeMaster/Jaxe/pull/153
+- R4. Jaxe PR #143 and contributors. Move eligible shader loop limits
+  to a normal exit so the group can reach its next barrier.
+  https://github.com/JaxeMaster/Jaxe/pull/143
+- R10. LarpCity #286 by gamingwithhomie and contributors, adapted
+  from LARP More Better e605cbd after larp-frontier. Bound direct
+  dispatch dimensions and retain the split path for large X requests.
+  https://git.larpcity.xyz/larpcity/larp/commit/441178b1862562c6ea526622cee1ffd906f869a7
+
 Third-party licenses and notices
 The GNU General Public License, version 3, is included in LICENSE.txt.
 

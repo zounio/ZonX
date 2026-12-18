@@ -822,6 +822,8 @@ impl Shader {
         // driver makes the handle from a scalar; not in programs lowered in lane pairs, which
         // take no wave operation in a lane branch; nothing for a constant. Fixes AMD
         // `0x887A0005` device-hung faults in divergent pixel-shader code.)
+        // Jaxe #153: these dynamic indices may differ across the wave.
+        let nonuniform = nonuniform || (!matches!(index, V::Const(_)) && rdna2_lane_loads());
         let index = if first_lane
             && self.pixel
             && !nonuniform
@@ -948,6 +950,7 @@ impl Shader {
         // ran fewer waves)
         if self.threads.is_some()
             && self.mesh.is_none()
+            && !rdna2_lane_loads()
             && super::uniform_loads()
             && self.m.first_lane_loads() > 0
         {
@@ -1438,6 +1441,16 @@ impl Shader {
     }
 }
 
+fn rdna2_lane_loads() -> bool {
+    // Jaxe #160. Only the damage decal needs the extended AMD path.
+    let hash = super::by_hash::current_hash();
+    match hash {
+        0x3e28_ebd6_128b_d351 => super::lower::rdna2_compute() || super::lower::host_is_amd(),
+        0x3e7c_51f5_a390_d0f0 => super::lower::rdna2_compute(),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::bitcode::opt::{self, Effect};
@@ -1563,6 +1576,26 @@ mod tests {
     /// pixel-shader heap indices with `WAVE_OPS` when enabled, while leaving
     /// disabled, non-pixel, non-uniform, constant, and lane-paired calls alone.
     /// Does not touch process-global `HOST_IS_AMD` or environment variables.
+    #[test]
+    fn amd_decal_and_rdna2_lighting_only() {
+        for hash in [0x3e28_ebd6_128b_d351, 0x3e7c_51f5_a390_d0f0, 1] {
+            let _hash = super::super::by_hash::enter_hash(hash);
+            for (amd, rdna2) in [(true,true),(true,false),(false,false)] {
+                let prev = super::super::lower::TEST_HOST_AMD.replace(Some(amd));
+                let old = super::super::lower::TEST_RDNA2_COMPUTE.replace(Some(rdna2));
+                let mut cs = Shader::new(false);
+                let zero = cs.m.i32(0);
+                let index = cs.op(cs.entry, "threadId.i32", Attr::ReadNone, cs.t.i32, 93, &[zero]);
+                super::HEAP_HANDLES.take();
+                cs.heap_handle(cs.entry, index, false, false, (11, 0));
+                cs.heap_handle(cs.entry, zero, false, false, (11, 0));
+                super::super::lower::TEST_RDNA2_COMPUTE.set(old);
+                super::super::lower::TEST_HOST_AMD.set(prev);
+                assert_eq!(super::HEAP_HANDLES.take(), [(false, amd && (hash == 0x3e28_ebd6_128b_d351 || rdna2 && hash != 1)), (false, false)]);
+            }
+        }
+    }
+
     #[test]
     fn heap_handle_first_lane_pixel_only() {
         // 1. Enabled + pixel + dynamic + uniform -> sets WAVE_OPS.

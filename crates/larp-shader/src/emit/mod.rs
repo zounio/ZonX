@@ -173,7 +173,8 @@ fn comparison_filter_replaces_the_reduction_only_when_fixed() {
 // LARP_HEAP_FIRST_LANE switch); the fork's `host_is_amd` and native-FP16 exports stay.
 pub use lower::{
     bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_is_amd, host_native16,
-    host_uses_wave32, set_host_amd, set_host_max_wave, set_host_native16, set_host_rdna,
+    host_uses_wave32, rdna2_compute, set_host_amd, set_host_max_wave, set_host_native16, set_host_rdna,
+    set_rdna2_compute,
 };
 
 /// On an AMD RDNA host ([`set_host_rdna`]): which console float operations are

@@ -27,7 +27,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::core::{GUID, HRESULT, IUnknown, Interface};
 
 /// Bytes of a heap made for more copies.
-const SLAB: u64 = 64 << 20;
+const SLAB: u64 = 4 << 20;
 /// Ranges are on this (a buffer's placement alignment).
 const ALIGN: u64 = 64 << 10;
 
@@ -38,7 +38,8 @@ pub(crate) fn on() -> bool {
 }
 
 struct Slab {
-    heap: ID3D12Heap,
+    heap: Option<ID3D12Heap>,
+    bytes: u64,
     /// Free ranges: offset to length, apart and not touching.
     free: BTreeMap<u64, u64>,
 }
@@ -51,6 +52,7 @@ pub(crate) static COUNT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 /// A range of heap `slab` of `size` bytes, taken first-fit.
 fn take(slabs: &mut [Slab], size: u64) -> Option<(usize, u64)> {
     for (n, slab) in slabs.iter_mut().enumerate() {
+        if slab.heap.is_none() { continue; }
         let found = slab.free.iter().find(|&(_, &len)| len >= size).map(|(&at, &len)| (at, len));
         if let Some((at, len)) = found {
             slab.free.remove(&at);
@@ -89,7 +91,7 @@ pub(crate) fn buffer(device: &ID3D12Device, size: u64) -> Option<ID3D12Resource>
     let (slab, at, heap) = loop {
         let mut slabs = SLABS.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((slab, at)) = take(&mut slabs, size) {
-            break (slab, at, slabs[slab].heap.clone());
+            break (slab, at, slabs[slab].heap.as_ref()?.clone());
         }
         // A heap more, made with the lock held (a few of them in a run).
         let bytes = size.max(SLAB);
@@ -108,7 +110,12 @@ pub(crate) fn buffer(device: &ID3D12Device, size: u64) -> Option<ID3D12Resource>
         let heap = heap?;
         crate::hostmem::heap(crate::hostmem::Pool::Copies, &heap);
         COUNT[2].fetch_add(1, Ordering::Relaxed);
-        slabs.push(Slab { heap, free: BTreeMap::from([(0, bytes)]) });
+        let new = Slab { heap: Some(heap), bytes, free: BTreeMap::from([(0, bytes)]) };
+        if let Some(slot) = slabs.iter_mut().find(|s| s.heap.is_none()) {
+            *slot = new;
+        } else {
+            slabs.push(new);
+        }
     };
     let desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
@@ -203,4 +210,21 @@ impl Range {
         }
         left
     }
+}
+
+
+// Recycle stable slot numbers. Resource destruction callbacks keep those numbers
+// until every range has returned. Drop COM references outside the pool lock.
+pub(crate) fn trim(mut keep: usize) {
+    let mut retired = Vec::new();
+    {
+        let mut slabs = SLABS.lock().unwrap_or_else(|e| e.into_inner());
+        for slab in slabs.iter_mut() {
+            if slab.heap.is_none() || slab.free.get(&0) != Some(&slab.bytes) { continue; }
+            if keep > 0 && slab.bytes == SLAB { keep -= 1; continue; }
+            retired.push(slab.heap.take());
+            slab.free.clear();
+        }
+    }
+    drop(retired);
 }

@@ -91,6 +91,7 @@ struct Heap {
     free: BTreeMap<u64, u64>,
     /// Their bytes.
     free_bytes: u64,
+    evicted: bool,
 }
 
 impl Heap {
@@ -152,12 +153,20 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
             .filter_map(|(i, h)| {
                 let h = h.as_ref()?;
                 let (&at, &n) = h.free.iter().find(|&(_, &n)| n >= len)?;
-                Some((h.free_bytes, i, at, n))
+                Some((h.evicted, h.free_bytes, i, at, n))
             })
-            .min_by_key(|&(free, ..)| free);
-        if let Some((_, i, at, n)) = fullest
+            .min_by_key(|&(evicted, free, ..)| (evicted, free));
+        if let Some((_, _, i, at, n)) = fullest
             && let Some(h) = pool.heaps[i].as_mut()
         {
+            if h.evicted {
+                let object = h.heap.cast::<ID3D12Pageable>().ok()?;
+                // SAFETY: balances a successful eviction under this same pool lock.
+                if unsafe { device.MakeResident(&[Some(object)]) }.is_err() {
+                    return None; // caller can fall back to committed memory
+                }
+                h.evicted = false;
+            }
             h.free.remove(&at);
             if n > len {
                 h.free.insert(at + len, n - len);
@@ -234,7 +243,7 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     if HEAP > len {
         free.insert(len, HEAP - len);
     }
-    let made = Heap { heap: heap.clone(), free, free_bytes: HEAP - len };
+    let made = Heap { evicted: false, heap: heap.clone(), free, free_bytes: HEAP - len };
     let mut pools = pools();
     let pool = &mut pools[kind as usize];
     let number = match pool.heaps.iter().position(Option::is_none) {
@@ -1078,7 +1087,7 @@ fn ahead_make(kind: Kind) -> bool {
     let mut free = BTreeMap::new();
     free.insert(0, HEAP);
     LAST_AHEAD.lock().unwrap_or_else(|e| e.into_inner())[kind as usize] = (heap.as_raw() as usize, now, 0);
-    let made = Heap { heap, free, free_bytes: HEAP };
+    let made = Heap { evicted: false, heap, free, free_bytes: HEAP };
     let mut pools = pools();
     let pool = &mut pools[kind as usize];
     match pool.heaps.iter().position(Option::is_none) {
@@ -1127,7 +1136,7 @@ fn upload_prestock() {
         crate::host::name(&heap, || "a heap of placed buffers (upload, stocked at start)".into());
         let mut free = BTreeMap::new();
         free.insert(0, HEAP);
-        let made = Heap { heap, free, free_bytes: HEAP };
+        let made = Heap { evicted: false, heap, free, free_bytes: HEAP };
         let mut pools = pools();
         let pool = &mut pools[Kind::Upload as usize];
         match pool.heaps.iter().position(Option::is_none) {
@@ -1252,5 +1261,18 @@ mod trim_tests {
     #[test]
     fn trim_empty_is_safe_on_empty_pools() {
         assert_eq!(trim_empty(), (0, 0));
+    }
+}
+
+// Thanos 6.1. Only completed, empty Card blocks can be made nonresident.
+// A block cannot be handed back to a caller until take() restores residency.
+pub(crate) fn evict_spares(device: &ID3D12Device) {
+    if std::env::var("LARP_EVICT_BUDGET").as_deref() == Ok("0") { return; }
+    let mut pools = pools();
+    for h in pools[Kind::Card as usize].heaps.iter_mut().flatten() {
+        if h.evicted || !h.empty() || crate::host::references(&h.heap) > 1 { continue; }
+        let Ok(page) = h.heap.cast::<ID3D12Pageable>() else { continue };
+        // SAFETY: sole owner of the idle block, serialized with take and put_back.
+        if unsafe { device.Evict(&[Some(page)]) }.is_ok() { h.evicted = true; }
     }
 }

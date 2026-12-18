@@ -1,4 +1,16 @@
-# ZonX 1.3.3 settings guide
+# ZonX 1.3.4 settings guide
+
+## New launcher graphics controls
+
+Open Graphics before starting the game.
+
+- **Supersampling** renders more pixels and downsamples to your output resolution. Select a resolution first. At 1920 × 1080 the 1.78x, 2.25x and 4x settings request 2560 × 1440, 2880 × 1620 and 3840 × 2160 respectively. Settings that exceed 8192 on either axis are ignored. This can increase frame time and VRAM use.
+- **DLSS model** selects preset K, L or M at launch. M is the default. Requires an active DLSS upscaler and a compatible NVIDIA driver and library.
+- **Reflex frame limiter** requests the interval corresponding to Base FPS limit under Play. It enables Reflex. Choosing Off or Default for Reflex disables the limiter. Use a sustainable cap on supported NVIDIA hardware.
+- **Graphics profiles** saves the Graphics tab and base FPS limit in one of three local slots under profiles. Select Save 1, 2 or 3, then use the matching Load action to restore it. A new save in the same slot replaces that profile and keeps the previous file as a backup. Advanced Graphics, controls, shader math and saves stay separate.
+- **2560 × 1600** is available on both Play and Graphics.
+
+To isolate a memory issue, set LARP_CARD_POOL=0 or LARP_EVICT_BUDGET=0 in the launch environment before starting the launcher. Each disables one new memory feature for that process. Leave both unset for normal testing.
 
 ## Launcher
 

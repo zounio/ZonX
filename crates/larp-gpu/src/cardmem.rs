@@ -488,8 +488,8 @@ impl Pressure {
             return None;
         }
         self.hot = 0;
-        if s.pool_milli >= 900 || (s.card_over && self.level <= CARD_OVER_MOST) {
-            // Full but taking what it asks: hold.
+        if (s.pool_milli >= 900 && s.card_over) || (s.card_over && self.level <= CARD_OVER_MOST) {
+            // A full pool without refusals or card pressure can recover detail.
             self.calm = 0;
             return None;
         }
@@ -954,7 +954,9 @@ mod pressure_tests {
         let mut p = Pressure::default();
         assert_eq!(run(&mut p, PRESSED, RAISE_FRAMES * MOST_PRESSURE), [1, 2, 3, 4]);
         assert!(run(&mut p, PRESSED, 1000).is_empty());
-        assert!(run(&mut p, Sample { refused: 0, pool_milli: 990, card_over: false }, 10_000).is_empty());
+        let mut full = Pressure::default();
+        run(&mut full, PRESSED, RAISE_FRAMES);
+        assert_eq!(run(&mut full, Sample { refused: 0, pool_milli: 990, card_over: false }, LOWER_FRAMES), [0]);
         assert_eq!(run(&mut p, CALM, LOWER_FRAMES - 1), Vec::<u32>::new());
         assert_eq!(run(&mut p, CALM, 1), [3]);
         let mut q = Pressure::default();

@@ -1124,6 +1124,28 @@ mod gpu {
         }
     }
 
+    #[test]
+    fn rdna2_compute_shift_bfe_matches_hardware_model() {
+        lower::TEST_RDNA2_COMPUTE.set(Some(true));
+        native_dxil_bfe_and_u24_match_rdna2();
+        let cases: Vec<_> = [0u32, 1, 7, 16, 31, 32, 33, 64, 127].into_iter()
+            .flat_map(|w| (0..32).map(move |off| [0x9182_7364, (w << 16) | off, 0, 0]))
+            .collect();
+        for (op, signed) in [(0x27, false), (0x28, true)] {
+            let shader = build_valu_cs(&[sop2(op, 16, 0, 1), vop1(0x001, 0, sgpr(16))]);
+            run_cases(&shader, &cases, |backend, [a, b, ..], got| {
+                let off = b & 31;
+                let width = (b >> 16).min(32 - off);
+                let want = if width == 0 { 0 } else {
+                    let aligned = a << (32 - off - width);
+                    if signed { ((aligned as i32) >> (32 - width)) as u32 } else { aligned >> (32 - width) }
+                };
+                assert_eq!(got, want, "{backend}: signed={signed} control={b:#x}");
+            });
+        }
+        lower::TEST_RDNA2_COMPUTE.set(None);
+    }
+
     /// Native DXIL `Ubfe`/`Ibfe` (both dynamic and constant `(off, w)`),
     /// constant `s_bfe_u32`/`s_bfe_i32`, and masked 24-bit `v_mul_u32_u24` /
     /// `v_mad_u32_u24` match RDNA2 across boundary bit widths and upper-byte inputs.

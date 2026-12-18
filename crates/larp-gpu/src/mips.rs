@@ -1906,6 +1906,8 @@ fn spare_oldest<K>(
 /// "Kept textures"). Under the handles' lock.
 #[derive(Default)]
 struct Store {
+    // Bounded ghost history for a second chance on rapid reloads (SHADDER v11).
+    recently_evicted: HashMap<Name, u64>,
     by_name: HashMap<Name, Stored>,
     /// The kept side, least recently kept first: by when, the name.
     kept: BTreeMap<u64, Name>,
@@ -1972,7 +1974,9 @@ impl Store {
             self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
             add(SUPERSEDED, 1);
         }
-        if let Some(old) = self.by_name.insert(name, Stored { hosted: hosted.clone(), key, users: 1, since: 0, bytes: 0, chance: false, hashes }) {
+        let chance = self.recently_evicted.remove(&name)
+            .is_some_and(|then| crate::host::now_ms().saturating_sub(then) <= 60_000);
+        if let Some(old) = self.by_name.insert(name, Stored { hosted: hosted.clone(), key, users: 1, since: 0, bytes: 0, chance, hashes }) {
             self.evicted.push(old);
         }
         true
@@ -2078,6 +2082,12 @@ impl Store {
             });
         }
         let (_, name) = self.kept.pop_first()?;
+        if self.recently_evicted.len() >= 8192 {
+            let now = crate::host::now_ms();
+            self.recently_evicted.retain(|_, t| now.saturating_sub(*t) <= 60_000);
+            if self.recently_evicted.len() >= 8192 { self.recently_evicted.clear(); }
+        }
+        self.recently_evicted.insert(name, crate::host::now_ms());
         KEPT_COUNT.store(self.kept.len() as u64, Relaxed);
         let s = self.by_name.remove(&name)?;
         let bytes = s.bytes;

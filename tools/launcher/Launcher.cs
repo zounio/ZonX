@@ -18,12 +18,12 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyProduct("ZonX")]
 [assembly: System.Reflection.AssemblyTitle(Launcher.Title)]
-[assembly: System.Reflection.AssemblyVersion(Launcher.Version + ".0")]
+[assembly: System.Reflection.AssemblyVersion(Launcher.Version + ".1")]
 [assembly: System.Reflection.AssemblyInformationalVersion(Launcher.Version)]
 
 static class Launcher
 {
-    internal const string Version = "1.3.3";
+    internal const string Version = "1.3.4";
     internal const string Title = "ZonX " + Version;
 
     [STAThread]

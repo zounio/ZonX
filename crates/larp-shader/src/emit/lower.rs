@@ -1380,6 +1380,8 @@ struct Lower<'a> {
     /// counted header) whose one predecessor counted the iteration and folded the limit into
     /// its own exit branch ([`Self::folded_latch`]), with the count they carry back.
     latch_next: HashMap<usize, V>,
+    // RDNA 2 group programs: normal exit branch -> (loop header, outside successor).
+    barrier_exits: HashMap<usize, (usize, usize)>,
     /// The block a loop stopped by [`LOOP_LIMIT`] leaves the program from.
     abort: Option<usize>,
     /// What is overridden for this one program ([`super::by_hash`]).
@@ -3032,6 +3034,21 @@ fn lane_constant_masks(st: &Structured) -> bool {
 /// [`set_host_max_wave`].
 static HOST_MAX_WAVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static HOST_IS_AMD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static RDNA2_COMPUTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Set during device initialization, before hashing or translating any shaders.
+pub fn set_rdna2_compute(on: bool) {
+    RDNA2_COMPUTE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// RX 6000 compute compiler compatibility. Also included in the translation cache key.
+pub fn rdna2_compute() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_RDNA2_COMPUTE.get() {
+        return on;
+    }
+    RDNA2_COMPUTE.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Tells the translator whether the host GPU is AMD (`VendorId == 0x1002`),
 /// enabling AMD-only workarounds (such as BVH builder atomic UAV fences)
@@ -3044,6 +3061,7 @@ pub fn set_host_amd(on: bool) {
 thread_local! {
     /// For tests on this thread: [`host_is_amd`] as given, whatever [`set_host_amd`] said.
     pub(super) static TEST_HOST_AMD: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    pub(super) static TEST_RDNA2_COMPUTE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 /// Whether the host GPU is AMD (`VendorId == 0x1002`).
@@ -4055,6 +4073,7 @@ impl<'a> Lower<'a> {
             counters: HashMap::new(),
             wave_loops: HashSet::new(),
             latch_next: HashMap::new(),
+            barrier_exits: HashMap::new(),
             abort: None,
             rules: super::by_hash::current(),
             meets: Vec::new(),
@@ -4764,6 +4783,22 @@ impl<'a> Lower<'a> {
                 let reachable = |q: usize| self.block[q].is_some();
                 if loop_body(&p.blocks, b, back, reachable).iter().any(|q| self.sections.contains_key(q)) {
                     self.wave_loops.insert(b);
+                }
+            }
+        }
+        // Jaxe #143. Keep a lane that reaches the loop cap alive for later
+        // group barriers. Only move a limit if every back edge crosses the test.
+        if rdna2_compute() && self.s.threads.is_some() && !self.counters.is_empty()
+            && p.blocks.iter().any(|b| b.insts.iter().any(|i| i.name() == "s_barrier"))
+        {
+            let idom = crate::ir::idoms(&p.blocks, &order, &self.rpo);
+            for &h in &order {
+                if self.counters.contains_key(&h)
+                    && let Some((branch, out)) = barrier_loop_exit(
+                        &p.blocks, &self.x.st.exits, &self.rpo, &idom, h,
+                    )
+                {
+                    self.barrier_exits.entry(branch).or_insert((h, out));
                 }
             }
         }
@@ -6504,8 +6539,25 @@ impl<'a> Lower<'a> {
         self.s.m.bin(c, Bin::Or, r, sign)
     }
 
-    /// Native 1-op DXIL `Ibfe` (51) / `Ubfe` (52) for dynamic `s_bfe` (larpcity/larp#5516).
+    /// Avoid the native DXIL bitfield intrinsics in RDNA 2 compute shaders.
+    /// The scalar caller selects the full shifted value for widths >= 32.
     fn bfe_op(&mut self, a: V, off: V, width: V, signed: bool) -> V {
+        if self.x.native.stage == HwStage::Cs && rdna2_compute() {
+            let c = self.cur;
+            let zero = self.s.m.i32(0);
+            let mask = self.s.m.i32(31);
+            let off = self.s.m.bin(c, Bin::And, off, mask);
+            let shift = if signed { Bin::AShr } else { Bin::LShr };
+            // Shift first so a field crossing bit 31 inherits the correct sign.
+            let value = self.s.m.bin(c, shift, a, off);
+            // (-width) & 31 avoids undefined shifts even in the unused zero-width arm.
+            let neg = self.s.m.bin(c, Bin::Sub, zero, width);
+            let pad = self.s.m.bin(c, Bin::And, neg, mask);
+            let left = self.s.m.bin(c, Bin::Shl, value, pad);
+            let field = self.s.m.bin(c, shift, left, pad);
+            let empty = self.s.m.cmp(c, pred::EQ, width, zero);
+            return self.s.m.select(c, empty, zero, field);
+        }
         let op = if signed { 51 } else { 52 };
         self.s
             .op(self.cur, "tertiary.i32", Attr::ReadNone, self.s.t.i32, op, &[width, off, a])
@@ -9858,14 +9910,7 @@ impl<'a> Lower<'a> {
                         self.s.m.bin(c, if signed { Bin::AShr } else { Bin::LShr }, a, sh)
                     } else {
                         let (wv, ov) = (self.s.m.i32(wk), self.s.m.i32(ok));
-                        self.s.op(
-                            c,
-                            "tertiary.i32",
-                            Attr::ReadNone,
-                            self.s.t.i32,
-                            if signed { 51 } else { 52 },
-                            &[wv, ov, a],
-                        )
+                        self.bfe_op(a, ov, wv, signed)
                     }
                 } else {
                     let (k16, k127, k31, k32) = (
@@ -10876,7 +10921,10 @@ impl<'a> Lower<'a> {
         props: (u32, u32),
         buffer: bool,
     ) -> Result<V, Why> {
-        let own_texture_size = host_is_amd() && !super::by_hash::current_lowering().shared_texture_sizes;
+        // Clancy b5137d1 / Jaxe #137: the separate texture handle can fault
+        // inside the RX 6000 compiler. Keep the existing buffer workaround.
+        let own_texture_size = host_is_amd() && !rdna2_compute()
+            && !super::by_hash::current_lowering().shared_texture_sizes;
         if !(buffer || own_texture_size) || self.x.res.waterfall.loads.contains(&site) {
             return self.handle(site, src, false, props);
         }
@@ -14567,14 +14615,7 @@ impl<'a> Lower<'a> {
                     }
                     (Some(ok), Some(wk)) => {
                         let (wv, ov) = (k(self, wk), k(self, ok));
-                        self.s.op(
-                            c,
-                            "tertiary.i32",
-                            Attr::ReadNone,
-                            self.s.t.i32,
-                            if signed { 51 } else { 52 },
-                            &[wv, ov, a],
-                        )
+                        self.bfe_op(a, ov, wv, signed)
                     }
                     _ => {
                         let off = m31(self, off);
@@ -14582,14 +14623,7 @@ impl<'a> Lower<'a> {
                         let k32 = k(self, 32);
                         let rem = self.s.m.bin(c, Bin::Sub, k32, off);
                         let w = self.s.op(c, "binary.i32", Attr::ReadNone, self.s.t.i32, 40, &[w, rem]);
-                        self.s.op(
-                            c,
-                            "tertiary.i32",
-                            Attr::ReadNone,
-                            self.s.t.i32,
-                            if signed { 51 } else { 52 },
-                            &[w, off, a],
-                        )
+                        self.bfe_op(a, off, w, signed)
                     }
                 }
             }
@@ -17285,9 +17319,18 @@ impl<'a> Lower<'a> {
                 Term::Br(self.block[t].expect("reachable"))
             }
             LaneExit::Jump(t) if self.counters.contains_key(&t) && self.rpo[t] <= self.rpo[b] => {
-                let ok = self.count_iteration(t, pred::IULT);
-                let abort = self.abort_block();
-                Term::CondBr(ok, self.block[t].expect("reachable"), abort)
+                if self.barrier_exits.values().any(|&(header, _)| header == t) {
+                    // The dominating branch applies the cap. This edge only advances the count.
+                    let (phi, _) = self.counters[&t];
+                    let one = self.s.m.i32(1);
+                    let next = self.s.m.bin(self.cur, Bin::Add, phi, one);
+                    self.counters.get_mut(&t).expect("header").1.push((next, self.cur));
+                    Term::Br(self.block[t].expect("reachable"))
+                } else {
+                    let ok = self.count_iteration(t, pred::IULT);
+                    let abort = self.abort_block();
+                    Term::CondBr(ok, self.block[t].expect("reachable"), abort)
+                }
             }
             LaneExit::Jump(t) => {
                 self.enter_loop(b, t, self.cur);
@@ -17386,7 +17429,20 @@ impl<'a> Lower<'a> {
                 // AMD driver.)
                 // (`LARP_LOOP_EXIT`: a latch of its own behind this branch is counted here,
                 // and the limit leaves through the branch's other side, the loop's exit)
-                let cond = if let Some(h) = self.folded_latch(b, taken, not_taken) {
+                let cond = if let Some(&(h, out)) = self.barrier_exits.get(&b) {
+                    let (count, _) = self.counters[&h];
+                    let limit = self.iteration_limit(h);
+                    let stop = self.s.m.cmp(self.cur, pred::IUGE, count, limit);
+                    if super::loop_report() {
+                        self.report_limit(h, stop);
+                    }
+                    if out == taken {
+                        self.s.m.bin(self.cur, Bin::Or, cond, stop)
+                    } else {
+                        let ok = self.s.m.cmp(self.cur, pred::IULT, count, limit);
+                        self.s.m.bin(self.cur, Bin::And, cond, ok)
+                    }
+                } else if let Some(h) = self.folded_latch(b, taken, not_taken) {
                     let (ok, next) = self.count_ahead(h, pred::IULT);
                     if super::loop_report() {
                         let over = self.over_limit(h, next);
@@ -17491,6 +17547,9 @@ impl<'a> Lower<'a> {
             return None;
         }
         let LaneExit::Jump(h) = self.x.st.exits[latch] else { return None };
+        if self.barrier_exits.values().any(|&(header, _)| header == h) {
+            return None;
+        }
         if !self.counters.contains_key(&h) || self.rpo[h] > self.rpo[latch] || h == latch {
             return None;
         }
@@ -17668,6 +17727,7 @@ impl<'a> Lower<'a> {
                     // the loop at the limit, whatever its condition says)
                     && !self.latch_next.contains_key(&taken)
                     && !self.latch_next.contains_key(&not_taken)
+                    && !self.barrier_exits.contains_key(&q)
                 {
                     k.clone_from(&known);
                     k.push((when, taken == b));
@@ -20563,9 +20623,62 @@ fn plain_branches_are_on_unless_turned_off() {
 }
 
 
+/// Find the last exit that dominates all unconditional jumps back to h.
+/// A conditional back edge already has its own cap. Never replace a back
+/// edge into an outer loop, which must keep its own counter update.
+fn barrier_loop_exit(
+    blocks: &[crate::ir::Block], exits: &[LaneExit], rpo: &[usize], idom: &[usize], h: usize,
+) -> Option<(usize, usize)> {
+    let reachable = |b: usize| rpo[b] != usize::MAX;
+    let back = |b: usize| reachable(b) && rpo[b] >= rpo[h];
+    let latches: Vec<_> = blocks[h].preds.iter().copied().filter(|&b| back(b)).collect();
+    if latches.is_empty() || latches.iter().any(|&b| exits[b] != LaneExit::Jump(h)) {
+        return None;
+    }
+    let body = loop_body(blocks, h, back, reachable);
+    let dominates = |a: usize, mut b: usize| {
+        while b != a {
+            let parent = idom[b];
+            if parent == usize::MAX || parent == b {
+                return false;
+            }
+            b = parent;
+        }
+        true
+    };
+    body.iter().copied().filter_map(|b| {
+        let LaneExit::Branch { taken, not_taken, .. } = exits[b] else { return None };
+        if body.contains(&taken) == body.contains(&not_taken)
+            || rpo[taken] <= rpo[b] || rpo[not_taken] <= rpo[b]
+            || !latches.iter().all(|&q| dominates(b, q))
+        {
+            return None;
+        }
+        Some((b, if body.contains(&taken) { not_taken } else { taken }))
+    }).max_by_key(|&(b, _)| rpo[b])
+}
+
 #[cfg(test)]
 mod loop_body_tests {
     use super::loop_body;
+    #[test]
+    fn hf4_barrier_limit_requires_a_common_exit() {
+        use crate::structure::{Bool, LaneExit::*};
+        let blocks = [block(&[]), block(&[0, 3, 4]), block(&[1]), block(&[2]), block(&[2]), block(&[1])];
+        let branch = |taken, not_taken| Branch { when: Bool::TRUE, taken, not_taken };
+        let mut exits = [Jump(1), branch(2, 5), branch(3, 4), Jump(1), Jump(1), End];
+        let choose = |e: &[crate::structure::LaneExit]| {
+            super::barrier_loop_exit(&blocks, e, &[0,1,2,3,4,5], &[0,0,1,2,2,1], 1)
+        };
+        assert_eq!(choose(&exits), Some((1, 5)));
+        exits[1] = branch(5, 2);
+        assert_eq!(choose(&exits), Some((1, 5)));
+        exits[4] = branch(1, 5);
+        assert_eq!(choose(&exits), None);
+        exits[4] = Jump(1);
+        exits[1] = Jump(2);
+        assert_eq!(choose(&exits), None);
+    }
     use crate::ir::{Block, Exit};
 
     fn block(preds: &[usize]) -> Block {

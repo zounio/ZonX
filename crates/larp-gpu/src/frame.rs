@@ -79,7 +79,7 @@ pub(crate) extern "system" fn set_interval(
 static REQUESTED_US: AtomicU64 = AtomicU64::new(0);
 /// The frame-rate cap of the title's settings as last applied (the F10
 /// menu's or `settings.ini`'s `frame_rate`), 0 before any.
-static SETTING_RATE: AtomicU32 = AtomicU32::new(0);
+pub(crate) static SETTING_RATE: AtomicU32 = AtomicU32::new(0);
 
 /// A cap above 60 frames a second, if one is asked for: `LARP_FRAME_RATE`
 /// when set (it fixes the setting), else the settings' `frame_rate`.

@@ -263,6 +263,7 @@ struct Runtime {
     title_version: Option<u32>,
     /// Force `reset = 1` on the first dispatch after adopting from cache.
     reset_next: AtomicBool,
+    last_frame: std::sync::atomic::AtomicU64,
     /// One caller at a time (`crate::ffx::Api`).
     context: Mutex<ffx::Context>,
 }
@@ -478,6 +479,7 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
                 max_upscale: title.max_upscale,
                 title_version: version,
                 reset_next: AtomicBool::new(false),
+                last_frame: std::sync::atomic::AtomicU64::new(0),
                 context: Mutex::new(context),
             })),
         },
@@ -592,6 +594,10 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
     };
     let Some(api) = ffx::api(runtime.library) else { return ffx::ERROR };
     let mut title = title;
+    let now = crate::host::now_ms();
+    if crate::dlss::history_expired(now, runtime.last_frame.swap(now, Relaxed)) {
+        title.reset = 1;
+    }
     let exposure = if runtime.library == ffx::Library::Amd { pre_exposure_override() } else { None };
     if sanitize_dispatch_scalars(&mut title, far_plane(runtime.flags), exposure) {
         static WARN: std::sync::Once = std::sync::Once::new();

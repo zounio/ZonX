@@ -33,6 +33,7 @@ mod hitch;
 mod bufahead;
 mod hoststall;
 mod sparse;
+mod card_pool;
 pub mod cardmem;
 mod copyslab;
 mod rtfast;

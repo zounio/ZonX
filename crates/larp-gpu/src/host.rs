@@ -1518,6 +1518,14 @@ fn sweep() {
     let finished = finished();
     crate::shadow::trim_uploads(finished, now);
     crate::heapfeed::trim_uploads(finished, now);
+    if let Some(f) = crate::cardmem::figures()
+        && f.budget > 0 && f.used >= f.budget.saturating_mul(88) / 100
+        && let Some(h) = host()
+    {
+        crate::heaps::evict_spares(&h.device);
+    }
+    crate::copyslab::trim(2);
+    crate::card_pool::trim(1);
     reclaim_over_budget(now, false);
 }
 
@@ -1530,7 +1538,13 @@ fn reclaim_over_budget(now: u64, force: bool) {
     let Some(f) = crate::cardmem::figures() else {
         return;
     };
-    if !crate::cardmem::is_over_budget(f) {
+    // Clancy 1.9.9: also shed caches when Windows commit is scarce.
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut memory = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    // SAFETY: length identifies a fully writable MEMORYSTATUSEX.
+    let low_commit = unsafe { GlobalMemoryStatusEx(&mut memory) } != 0
+        && memory.ullAvailPageFile < (memory.ullTotalPageFile / 20).min(1536 << 20);
+    if !crate::cardmem::is_over_budget(f) && !low_commit {
         return;
     }
     static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1544,13 +1558,15 @@ fn reclaim_over_budget(now: u64, force: bool) {
     if force {
         LAST.store(now, Ordering::Relaxed);
     }
+    crate::copyslab::trim(0);
+    crate::card_pool::trim(0);
     let mips = crate::mips::drain_kept_now();
     let (heaps_n, heaps_b) = crate::heaps::trim_empty();
     let scratch = trim_spare_chunks();
     let snap = crate::shadow::trim_snapshot_pool() as u64;
     if mips + heaps_b + scratch + snap > 0 {
         tracing::info!(
-            "card memory: over-budget reclaim freed {} MB (kept mips {} MB, empty heaps {} / {} MB, scratch {} MB, snapshots {} MB); used {} / budget {} MB",
+            "memory pressure: reclaim freed {} MB (kept mips {} MB, empty heaps {} / {} MB, scratch {} MB, snapshots {} MB); used {} / budget {} MB",
             (mips + heaps_b + scratch + snap) >> 20,
             mips >> 20,
             heaps_n,
@@ -3732,6 +3748,18 @@ fn create() -> windows::core::Result<Host> {
             .and_then(|a| a.GetDesc1().ok())
             .is_some_and(|d| d.VendorId == 0x1002);
         larp_shader::emit::set_host_amd(is_amd);
+        // A profile override must not turn off compiler protection on real RX 6000 hardware.
+        let rdna2_compute = is_amd && {
+            let detected = crate::ags::asic_family().or_else(|| {
+                let desc = adapter.as_ref().and_then(|a| a.GetDesc1().ok())?;
+                crate::ags::asic_family_from_description(&String::from_utf16_lossy(&desc.Description))
+            });
+            [detected, crate::ags::chosen_family()].contains(&Some(crate::ags::AsicFamily::Rdna2))
+        };
+        larp_shader::emit::set_rdna2_compute(rdna2_compute);
+        if rdna2_compute {
+            tracing::info!("ZonX 1.3.4: shared texture sizes, per-lane decal and lighting reads, barrier loop exits, bounded dispatch");
+        }
         // RDNA: an AMD card running waves of both 32 and 64 lanes (GCN runs 64 only).
         let rdna = is_amd && o1.WaveLaneCountMin == 32 && o1.WaveLaneCountMax == 64;
         larp_shader::emit::set_host_rdna(rdna);
@@ -3746,6 +3774,7 @@ fn create() -> windows::core::Result<Host> {
         if is_amd {
             tracing::info!(
                 bvh_fences = larp_shader::emit::bvh_fences_enabled(),
+                rdna2_compute,
                 heap_first_lane = larp_shader::emit::heap_first_lane_enabled(),
                 keep_first_lane = larp_shader::emit::keep_first_lane(),
                 "host device: AMD GPU detected (AMD workarounds active; NVIDIA unaffected)"
@@ -10468,7 +10497,8 @@ fn copy_on_graphics() -> bool {
         let mut whole: Vec<Arc<crate::shadow::Shadow>> = Vec::new();
         for (shadow, _) in &declared {
             if shadow.card_make_before(|size| {
-                let before = self.uav_buffer(Pool::Copies, crate::shadow::card_hash_bytes(size))?;
+                let bytes = crate::shadow::card_hash_bytes(size);
+                let before = crate::card_pool::buffer(&self.device, bytes).or_else(|| self.uav_buffer(Pool::Copies, bytes))?;
                 name(&before, || "title buffer on the card, hashes of its pieces".into());
                 Some(before)
             }) {
@@ -12122,6 +12152,8 @@ fn copy_on_graphics() -> bool {
     /// own, and writes those and the swap chain's buffer: nothing a flight
     /// lands, so it is no flight and nothing settles for it.
     pub(crate) fn run_own(&self, list: &ID3D12GraphicsCommandList, fence: &ID3D12Fence, value: u64) -> windows::core::Result<()> {
+        // LarpCity #275. This direct frame-generation path bypasses submit().
+        self.behind_copies(crate::queues::GRAPHICS);
         // SAFETY: a closed list, our queue and the caller's fence.
         unsafe {
             crate::paging::execute(&self.queues[crate::queues::GRAPHICS], &[Some(list.cast()?)]);
@@ -14744,7 +14776,8 @@ impl HostList {
     fn make_card_budget(&self) -> Option<ID3D12Resource> {
         // `self.list7` (`ID3D12GraphicsCommandList7`) inherits `ID3D12GraphicsCommandList2`
         // (`WriteBufferImmediate`), so no per-call `QueryInterface` is needed (from Jaxe's `DRAW_FAST`).
-        let buffer = host()?.uav_buffer(Pool::Bind, 256)?;
+        let host = host()?;
+        let buffer = crate::card_pool::buffer(&host.device, 256).or_else(|| host.uav_buffer(Pool::Bind, 256))?;
         name(&buffer, || "indirect budget".to_owned());
         Some(buffer)
     }
