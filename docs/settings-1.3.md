@@ -1,6 +1,6 @@
-# ZonX 1.3.4 settings guide
+# ZonX 1.3.5 settings guide
 
-## New launcher graphics controls
+## Launcher graphics controls
 
 Open Graphics before starting the game.
 
@@ -10,7 +10,9 @@ Open Graphics before starting the game.
 - **Graphics profiles** saves the Graphics tab and base FPS limit in one of three local slots under profiles. Select Save 1, 2 or 3, then use the matching Load action to restore it. A new save in the same slot replaces that profile and keeps the previous file as a backup. Advanced Graphics, controls, shader math and saves stay separate.
 - **2560 × 1600** is available on both Play and Graphics.
 
-To isolate a memory issue, set LARP_CARD_POOL=0 or LARP_EVICT_BUDGET=0 in the launch environment before starting the launcher. Each disables one new memory feature for that process. Leave both unset for normal testing.
+To isolate a memory issue, set LARP_CARD_POOL=0 or LARP_EVICT_BUDGET=0 in the launch environment before starting the launcher. Each disables one memory feature for that process. Leave both unset for normal testing.
+
+Automatic Radeon pipeline compilation uses up to eight workers. The RX 6000 compatibility path uses one. Explicit worker overrides can change the balance between startup speed and stability.
 
 ## Launcher
 
@@ -34,6 +36,8 @@ The console profile sets the streaming budget. GPU generation is detected automa
 Choose **Normal** or **Advanced** before the first prewarm or respond to the first-launch prompt. **Advanced** math can improve AMD RDNA performance but may cause artifacts. Switch back to **Normal** if lighting or reflections look wrong. The launcher stores this choice in `options.ini`. Each mode has a separate cache. Keep prewarm enabled when switching modes. The top bar shows the pipeline count and percentage once the total is known.
 
 ### Frame generation
+
+On Radeon, select the method before launch. Automatic and FSR can use AMD's presenter for FSR 2×. Restart after switching away from AMD's presenter to another generator, or to restore AMD presentation after starting with a different method. The log may show an AMD swap chain even when generation is off.
 
 Open **Graphics** in either menu. Set the multiplier to Off or 2x through 6x. Choose DLSS, FSR, XeSS, MVFG or Ditto. At 2x the game displays one additional frame per rendered frame. FSR and DittoSR support 2x. MVFG supports up to 6x. XeSS needs a restart. Available methods depend on the GPU and installed libraries.
 
@@ -305,7 +309,7 @@ Every option includes **Default**. The first two groups contain 13 picture setti
 | Water tessellation | low, medium, high, ultra |
 
 
-## 1.3.3 controls and troubleshooting
+## Controls and troubleshooting
 
 The Controller editor can export its current layouts and preview an imported INI before saving. To share the F10 keyboard and mouse options separately, export settings and choose ZonX-controls-export.ini on import. Ctrl+F12 writes a local report with logs and configuration files. Review it before sharing.
 

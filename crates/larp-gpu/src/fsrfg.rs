@@ -386,6 +386,8 @@ const _: () = assert!(std::mem::size_of::<CreateSwapChain>() == 64);
 /// The SDK owns interpolation and presentation for this swap chain. Only the
 /// host presenter configures it, submits work to it, and drains it.
 pub(crate) struct Proxy {
+    #[cfg(test)]
+    version: String,
     handle: ffx::Context,
     queue: ID3D12CommandQueue,
     configured: Option<(std::sync::Arc<Context>, u64)>,
@@ -433,7 +435,14 @@ impl Proxy {
         let mut handle = std::ptr::null_mut();
         // SAFETY: live factory, window, queue and descriptions for this call.
         let result = unsafe { (api.create)(&mut handle, &mut create.header, std::ptr::null()) };
-        let proxy = Self { handle, queue: queue.clone(), configured: None, markers_bound: false };
+        let proxy = Self {
+            #[cfg(test)]
+            version: name.clone(),
+            handle,
+            queue: queue.clone(),
+            configured: None,
+            markers_bound: false,
+        };
         // SAFETY: the API returns one owned COM reference in the output.
         let chain = (!raw.is_null()).then(|| unsafe { IDXGISwapChain4::from_raw(raw) });
         if result != OK || handle.is_null() || chain.is_none() {
@@ -900,7 +909,19 @@ mod tests {
             let effect = std::sync::Arc::new(Context::make(
                 ffx::Library::Amd, [640, 480], desc.Format, [640, 480], 0, true,
             ).unwrap());
-            assert!(effect.provider.starts_with("3.1."), "{}", effect.provider);
+            eprintln!("AMD presenter {} / effect {}", proxy.version, effect.provider);
+            // A successful fallback must not count as a test of a requested pair.
+            for (key, actual) in [
+                ("LARP_FSR_FG_SWAPCHAIN_VERSION", &proxy.version),
+                ("LARP_FSR_FG_VERSION", &effect.provider),
+            ] {
+                let version = std::env::var(key).unwrap_or_default();
+                let requested = match version.trim() {
+                    "" | "default" => "3.1.",
+                    v => v,
+                };
+                assert!(actual.starts_with(requested), "{key} requested {requested}, got {actual}");
+            }
 
             crate::antilag::set(true);
             crate::antilag::tick_start();

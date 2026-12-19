@@ -1412,6 +1412,9 @@ impl HostHeap {
     /// then: the decision and the null are one step to every making.
     pub(crate) fn unmake_shown(&self, index: u32, handle: u64, texture: &ID3D12Resource) -> bool {
         use windows::core::Interface;
+        if index >= self.count {
+            return false;
+        }
         let _stripe = self.made_locks[self.stripes.at(index)]
             .0
             .lock()
@@ -1445,6 +1448,10 @@ impl HostHeap {
     /// holds over its read of the record and its judgement
     /// (`super::event_record`).
     pub(crate) fn apart<R>(&self, index: u32, f: impl FnOnce() -> R) -> R {
+        if index >= self.count {
+            // The title write still runs, but there is no corresponding host slot.
+            return f();
+        }
         let lock = &self.made_locks[self.stripes.at(index)].0;
         let _made = match lock.try_lock() {
             Ok(made) => made,
@@ -2350,6 +2357,9 @@ impl HostHeap {
     /// a slot never made or left null.
     #[cfg(feature = "diagnostics")]
     pub(crate) fn describe_slot(&self, index: u32) -> Option<String> {
+        if index >= self.count {
+            return None;
+        }
         let _stripe = self.made_locks[self.stripes.at(index)]
             .0
             .lock()
@@ -4795,6 +4805,37 @@ fn give_back<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_slots_bypass_locked_stripes_but_preserve_title_writes() {
+        let Some(host) = host() else {
+            eprintln!("no host GPU; skipped");
+            return;
+        };
+        let heap = HostHeap::new(false, 64).expect("host view heap");
+        let texture = host.neutral_texture().expect("neutral texture");
+        let last = heap.count - 1;
+        heap.apart(last, || {
+            assert!(heap.made_locks[heap.stripes.at(last)].0.try_lock().is_err());
+        });
+        std::thread::scope(|scope| {
+            let locks: Vec<_> = heap.made_locks.iter().map(|s| s.0.lock().unwrap()).collect();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let other = &heap;
+            scope.spawn(move || {
+                for index in [other.count, u32::MAX] {
+                    #[cfg(feature = "diagnostics")]
+                    assert!(other.describe_slot(index).is_none());
+                    assert!(!other.unmake_shown(index, 0, texture));
+                    assert_eq!(other.apart(index, || index), index);
+                }
+                tx.send(()).unwrap();
+            });
+            let result = rx.recv_timeout(std::time::Duration::from_secs(5));
+            drop(locks);
+            result.expect("out-of-range indices must bypass locked stripes");
+        });
+    }
 
     #[test]
     fn stale_table_made_matches_only_forgotten_table_entries() {

@@ -285,6 +285,25 @@ pub(crate) fn xess_named() -> bool {
     ASKED_GENERATOR.load(Relaxed) == 5
 }
 
+/// AMD's swap chain only presents FSR frames. Keep the ordinary path available
+/// for an explicitly selected alternative, even when generation starts off.
+pub(crate) fn accepts_fsr_presenter() -> bool {
+    fsr_presenter_for(ASKED_GENERATOR.load(Relaxed))
+}
+
+fn fsr_presenter_for(selection: u32) -> bool {
+    matches!(selection, 0 | 2)
+}
+
+#[test]
+fn fsr_presenter_only_for_automatic_or_fsr() {
+    assert!(fsr_presenter_for(0));
+    assert!(fsr_presenter_for(2));
+    for other in [1, 3, 4, 5] {
+        assert!(!fsr_presenter_for(other));
+    }
+}
+
 /// For the settings menu: how frame generation stands against what was
 /// asked for, and which generator generates; empty while none is asked for.
 pub fn status() -> String {
@@ -2374,6 +2393,12 @@ pub(crate) fn present(
     let (bars, generation_rect) = crate::hudless::take_bars(shown.texture.as_raw() as usize, size);
     let mut target = wanted();
     if proxy.is_some() && target.0 != Generator::Fsr {
+        if target.1 != 0 {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| {
+                tracing::warn!(method = target.0.name(), "FSR swap chain active. Restart with the new frame generator selected.");
+            });
+        }
         target.1 = 0;
     }
     let amd_presenter = proxy.is_some() && target.0 == Generator::Fsr;

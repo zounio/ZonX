@@ -3758,7 +3758,7 @@ fn create() -> windows::core::Result<Host> {
         };
         larp_shader::emit::set_rdna2_compute(rdna2_compute);
         if rdna2_compute {
-            tracing::info!("ZonX 1.3.4: shared texture sizes, per-lane decal and lighting reads, barrier loop exits, bounded dispatch");
+            tracing::info!("ZonX 1.3.5: shared texture sizes, per-lane decal and lighting reads, barrier loop exits, bounded dispatch");
         }
         // RDNA: an AMD card running waves of both 32 and 64 lanes (GCN runs 64 only).
         let rdna = is_amd && o1.WaveLaneCountMin == 32 && o1.WaveLaneCountMax == 64;
@@ -18112,7 +18112,8 @@ impl Host {
                     .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, desc, None, None)?
                     .cast::<IDXGISwapChain3>()
             };
-            let amd_proxy = if self.is_amd() && crate::fsrfg::proxy_requested() && xefg_proxy.is_none()
+            let amd_proxy = if self.is_amd() && crate::fsrfg::proxy_requested()
+                && crate::dlssfg::accepts_fsr_presenter() && xefg_proxy.is_none()
                 && proxied.as_ref().is_none_or(Result::is_err)
             {
                 let queue = &self.queues[crate::queues::GRAPHICS];

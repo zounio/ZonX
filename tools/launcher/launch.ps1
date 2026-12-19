@@ -185,7 +185,7 @@ $rdna2Compiler = $rx6000 -or $rdna2
 if ($rdna2Compiler) {
     $env:LARP_UNIFORM_LOADS = '1'
     $env:LARP_PRELOAD_THREADS = '1'
-    $compilerNote = 'ZonX 1.3.4 | targeted shader protection | 1 pipeline worker'
+    $compilerNote = 'ZonX 1.3.5 | targeted shader protection | 1 pipeline worker'
     Write-Host $compilerNote
 } else {
     $env:LARP_UNIFORM_LOADS = '1'
@@ -261,8 +261,10 @@ $env:LARP_FSR_RR = '0'
 # $env:LARP_FSR_RR_ROUGH_SCALE = '0.5'   # 0.1..1: lower = narrower filter on glossy paint and glass
 # $env:LARP_FSR_RR_STABILITY = '0.5'     # 0..1 history in motion: 0 = no trailing/blurrier, 1 (default) = sharper
 $env:LARP_FSR_RR_BYPASS_TR = '1'         # 1 (default): fused LDS upsample + bypass past the game's reflection temporal pass; 0 = game's pass
-# Pipeline compile workers = every logical core instead of AMD's cap of 8 (faster menu/prewarm compiles; comment out to go back).
-if (-not $env:LARP_PRELOAD_THREADS -and -not $env:LARP_PRELOAD_CPU -and $ramGb -gt 24) {
+# Let the runtime apply its driver limit on Radeon or when adapter detection failed.
+# Keep explicit worker choices and the RX 6000 compiler workaround above.
+if (-not $env:LARP_PRELOAD_THREADS -and -not $env:LARP_PRELOAD_CPU -and $ramGb -gt 24 -and
+    $gpuNames -and $gpuNames -notmatch 'AMD|Radeon') {
     $env:LARP_PRELOAD_THREADS = 'max'
 }
 # Smaller systems use the runtime's memory-aware limits. Preserve explicit overrides.
@@ -351,7 +353,7 @@ $args_ += '--'
 if (-not $Intro) { $args_ += '-skipToIIS' }
 Write-Host ''
 Write-Host '  ==============================================' -ForegroundColor Magenta
-Write-Host '     ZonX 1.3.4' -ForegroundColor Cyan
+Write-Host '     ZonX 1.3.5' -ForegroundColor Cyan
 Write-Host '  ==============================================' -ForegroundColor Magenta
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, stream budget $($opt['stream_budget'])"

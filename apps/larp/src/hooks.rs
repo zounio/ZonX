@@ -1420,6 +1420,7 @@ static PHASES_CREATE: AtomicUsize = AtomicUsize::new(0);
 /// wait for the host pipelines of what it created
 /// (`larp_gpu::pipeline`, `make::wait_until_all_made`).
 extern "system" fn phases_created() -> u64 {
+    larp_hle::modules::d3d12x::render_phases_begin();
     // SAFETY: the function as it was; it takes no argument.
     let original: extern "system" fn() -> u64 = unsafe { std::mem::transmute(PHASES_CREATE.load(Ordering::Acquire)) };
     let result = original();

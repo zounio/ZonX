@@ -1034,6 +1034,11 @@ pub fn since_hold_ended() -> Option<std::time::Duration> {
     make::since_hold_ended()
 }
 
+/// Enter the title's render-phase build before it queues graphics pipelines.
+pub fn render_phases_begin() {
+    make::render_phases_begin();
+}
+
 /// Holds the calling title thread until every queued pipeline is made
 /// (`make::wait_until_all_made`).
 pub fn wait_until_all_made() {

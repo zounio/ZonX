@@ -1636,7 +1636,7 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     ensure_listed();
     CREATED[usize::from(p.computes())].fetch_add(1, Ordering::Relaxed);
     let p = shared(p);
-    // The world's load (after the menu's hold, before the render phases):
+    // The world's load (including the render-phase build itself):
     // kept once made (`LARP_KEEP_WORLD_LOAD=1`, opt-in). Otherwise these
     // are made and let go with nothing asking, and the world's first frames
     // make them again at their draws (139 in the first second of one run, a
@@ -1644,9 +1644,10 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     if keep_world_load()
         && !p.computes()
         && in_world_load(
-            PHASES_HOOKED.load(Ordering::Relaxed),
+            PHASES_HOOKED.load(Ordering::Acquire),
             HOLD.load(Ordering::Relaxed),
-            PHASES_DONE.load(Ordering::Relaxed),
+            IN_PHASES_CREATE.load(Ordering::Acquire),
+            PHASES_DONE.load(Ordering::Acquire),
             HOLD_ENDED_MS.load(Ordering::Relaxed),
             crate::host::now_ms(),
         )
@@ -1759,12 +1760,28 @@ pub(crate) fn render_phases_hooked() {
     PHASES_HOOKED.store(true, Ordering::Relaxed);
 }
 
-/// Whether a creation now falls in the world's load: the render-phase
-/// detour is placed, the hold is over, the phases are not built yet, and
-/// the hold ended less than [`WORLD_LOAD_WINDOW_MS`] ago. Without the
-/// detour nothing would close the window, so it never opens.
-fn in_world_load(hooked: bool, hold: bool, phases_done: bool, hold_ended_ms: u64, now_ms: u64) -> bool {
-    hooked && !hold && !phases_done && hold_ended_ms != 0 && now_ms.saturating_sub(hold_ended_ms) < WORLD_LOAD_WINDOW_MS
+// Adapted from LARP #323 (4f0dd24). The fixed ZonX cap needs no sampling.
+// Leave HOLD_ENDED_AT tied to the actual input release for scripted input.
+static IN_PHASES_CREATE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn render_phases_begin() {
+    IN_PHASES_CREATE.store(true, Ordering::Release);
+}
+
+/// The first phase build can start during the menu hold or after the menu timeout.
+/// Only the normal, pre-build path depends on the hold clock.
+fn in_world_load(
+    hooked: bool,
+    hold: bool,
+    in_phases_create: bool,
+    phases_done: bool,
+    hold_ended_ms: u64,
+    now_ms: u64,
+) -> bool {
+    hooked
+        && !phases_done
+        && (in_phases_create
+            || (!hold && hold_ended_ms != 0 && now_ms.saturating_sub(hold_ended_ms) < WORLD_LOAD_WINDOW_MS))
 }
 
 /// Queues every pipeline the list of earlier runs names
@@ -2035,7 +2052,8 @@ pub fn wait_until_all_made() {
         std::thread::sleep(Duration::from_millis(50));
     }
     AT_PHASES.store(false, Ordering::Relaxed);
-    PHASES_DONE.store(true, Ordering::Relaxed);
+    PHASES_DONE.store(true, Ordering::Release);
+    IN_PHASES_CREATE.store(false, Ordering::Release);
     tracing::info!(
         queued_at_its_start = waiting,
         ms = began.elapsed().as_millis() as u64,
@@ -2045,6 +2063,7 @@ pub fn wait_until_all_made() {
         tracing::info!(
             world_load_kept = WORLD_LOAD_KEPT.load(Ordering::Relaxed),
             world_load_marked = WORLD_LOAD_MARKED.load(Ordering::Relaxed),
+            world_load_cap = WORLD_LOAD_MAX,
             "pipelines (LARP_KEEP_WORLD_LOAD): the world's load is over"
         );
     }
@@ -3823,17 +3842,34 @@ mod tests {
     fn world_load_window_needs_the_detour_and_closes() {
         let ended = 10_000;
         // Open: detour placed, hold over, phases not built, within the window.
-        assert!(in_world_load(true, false, false, ended, ended + 5_000));
+        assert!(in_world_load(true, false, false, false, ended, ended + 5_000));
         // No detour (no hook for this build, or not placed): never opens.
-        assert!(!in_world_load(false, false, false, ended, ended + 5_000));
+        assert!(!in_world_load(false, false, false, false, ended, ended + 5_000));
         // Still at the menu's hold, or the hold never ended.
-        assert!(!in_world_load(true, true, false, ended, ended + 5_000));
-        assert!(!in_world_load(true, false, false, 0, 5_000));
+        assert!(!in_world_load(true, true, false, false, ended, ended + 5_000));
+        assert!(!in_world_load(true, false, false, false, 0, 5_000));
         // The render phases are built: closed.
-        assert!(!in_world_load(true, false, true, ended, ended + 5_000));
+        assert!(!in_world_load(true, false, false, true, ended, ended + 5_000));
         // Past the time limit: closed.
-        assert!(in_world_load(true, false, false, ended, ended + WORLD_LOAD_WINDOW_MS - 1));
-        assert!(!in_world_load(true, false, false, ended, ended + WORLD_LOAD_WINDOW_MS));
+        assert!(in_world_load(true, false, false, false, ended, ended + WORLD_LOAD_WINDOW_MS - 1));
+        assert!(!in_world_load(true, false, false, false, ended, ended + WORLD_LOAD_WINDOW_MS));
+    }
+
+    #[test]
+    fn world_load_retains_during_early_play_without_releasing_menu_input() {
+        assert!(!in_world_load(true, true, false, false, 0, 100));
+        assert!(in_world_load(true, true, true, false, 0, 101));
+        assert!(!in_world_load(false, true, true, false, 0, 101));
+        assert!(!in_world_load(true, true, true, true, 0, 102));
+        assert!(!in_world_load(true, false, false, true, 103, 104));
+    }
+
+    #[test]
+    fn world_load_only_reopens_for_first_phase_build_after_menu_timeout() {
+        let late = 100 + WORLD_LOAD_WINDOW_MS;
+        assert!(!in_world_load(true, false, false, false, 100, late));
+        assert!(in_world_load(true, false, true, false, 100, late));
+        assert!(!in_world_load(true, false, true, true, 100, late + 1));
     }
 
     #[test]

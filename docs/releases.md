@@ -1,20 +1,16 @@
-## What's new in ZonX 1.3.4
+## What's new in ZonX 1.3.5
 
-- **Radeon stability.** Updated how damage decals read textures during combat. The release includes the RX 6000 shader compilation and lighting fixes from the RDNA hotfixes. Leave **AMD RDNA generation** on **Auto** unless detection fails.
-- **Shadows and camera transitions.** Fixed synchronization in checkerboard shadows. DLSS and FidelityFX now clear old image history after pauses longer than a second. Frame generation shows a real frame first after a camera reset and waits for pending GPU copies on the direct submission path.
-- **Texture streaming and memory.** Texture quality can recover after a streaming peak. ZonX keeps recently reloaded texture detail longer, reuses small GPU allocations and releases unused memory when VRAM or Windows commit space runs low.
-- **Graphics controls.** Save and load three local graphics profiles, enable supersampling or choose **2560 × 1600**. Supported NVIDIA setups also get DLSS presets K, L and M and a Reflex frame limiter.
+- **World loading.** ZonX now keeps eligible graphics pipelines while the game builds its first render phases, even after a long wait at the menu. The existing limit of 256 pipelines and the low-memory safeguard still apply.
+- **Rendering.** Invalid descriptor indices bypass locks for unrelated resources. Large batches of command lists with waits use a faster lookup to find repeated lists.
+- **Frame generation.** On Radeon, choosing another generator before launch now leaves the AMD FSR presenter out of the way. Automatic and FSR can still use AMD's presenter. If you switch away from that presenter in F10, restart with the new method selected.
+- **AMD startup.** The launcher now respects the runtime's automatic limit of eight pipeline workers on Radeon. RX 6000 keeps its single-worker protection. Initial compilation may take longer.
 
-## Gameplay performance
+## Installation
 
-**37.5 FPS average** across 32 minutes and 23 seconds of gameplay on a Radeon RX 9070 and Ryzen 5 5600X at 1920 × 1080, with a 60 FPS target and frame generation off.
+Extract **ZonX-1.3.5-windows-x64.zip** to a new writable folder. Open **Launch ZonX.exe**, choose your existing game folder and leave prewarm enabled. Keep the previous installation for rollback. To transfer progress, close both versions, back up your saves and copy the previous `data` folder into `ZonX-1.3.5`. Keep the old caches and graphics add-ons separate.
 
-This single run covered 72,881 frames. The calculation excludes startup and low-activity menu or loading intervals. Results vary with the scene, hardware and settings.
+For native FSR frame generation, choose **FSR** and **2×** under Graphics before launch. If you use OptiScaler for frame generation, keep ZonX generation off. Use one generator at a time.
 
-## Install on Windows x64
+The shader set is unchanged from 1.3.4. Gameplay frame rates, frame pacing and crash frequency have not been measured on this build. See the settings guide for controls and recovery options.
 
-Extract **ZonX-1.3.4-windows-x64.zip** to a new writable folder, open **Launch ZonX.exe** and select your game folder. Leave prewarm enabled while shaders rebuild. This package includes the previous RDNA hotfixes.
-
-Keep your previous installation as a backup. To transfer progress, close both versions and copy your previous `data` folder into `ZonX-1.3.4`. Leave old caches and graphics add-ons behind.
-
-[Settings guide](https://github.com/zounio/ZonX/blob/v1.3.4/docs/settings-1.3.md) · [Source code](https://github.com/zounio/ZonX/tree/v1.3.4) · [Credits](https://github.com/zounio/ZonX/blob/v1.3.4/THIRD-PARTY-NOTICES.txt) · GPL-3.0-or-later
+[Settings guide](https://github.com/zounio/ZonX/blob/v1.3.5/docs/settings-1.3.md) · [Source code](https://github.com/zounio/ZonX/tree/v1.3.5) · [Credits](https://github.com/zounio/ZonX/blob/v1.3.5/THIRD-PARTY-NOTICES.txt) · GPL-3.0-or-later
